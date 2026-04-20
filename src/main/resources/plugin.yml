@@ -1,0 +1,14 @@
+name: MultiPlanet
+version: 1.0
+main: it.orionstudios.MultiPlanet
+api-version: 1.20
+depend: [ProtocolLib, PlaceholderAPI]
+
+commands:
+  language:
+    description: Open language GUI
+    usage: /language
+    aliases: [lang]
+  langreload:
+    description: Reload plugin
+    usage: /langreload

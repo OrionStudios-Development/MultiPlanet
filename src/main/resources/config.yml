@@ -1,0 +1,109 @@
+#   __  __       _ _   _   ____  _                  _ 
+#  |  \/  |_   _| | |_(_) |  _ \| | __ _ _ __   ___| |_
+#  | |\/| | | | | | __| | | |_) | |/ _` | '_ \ / _ \ __|
+#  | |  | | |_| | | |_| | |  __/| | (_| | | | |  __/ |_
+#  |_|  |_|\__,_|_|\__|_| |_|   |_|\__,_|_| |_|\___|\__|
+#
+#              Advanced Translation System
+#           Developed with ❤️ by OrionStudios
+#
+#     Wiki Page: https://multiplanet.orionstudios.it
+#
+# +------------------------------------------------------+
+# |                  GENERAL SETTINGS                    |
+# +------------------------------------------------------+
+
+# If set to true, the plugin will send detailed logs
+# to the console to help you identify potential issues.
+# [Default: false]
+debug: false
+
+# +------------------------------------------------------+
+# |                TRANSLATION ENGINE                    |
+# +------------------------------------------------------+
+
+translator:
+  # Select the provider for automatic translations.
+  # Available options:
+  # - "google" (Google Provider requires Api-Key)
+  # - "google-free" (Free alternative to Google)
+  # - "libretranslate" (Libre Provider requires Api - Key)
+  # - "libretranslate-free" (Free alternative to LibreTranslate)
+  # - "mymemory" (Free alternative)
+  # - "custom"  (Use it only if you know what you're doing)
+
+  active-provider: "google-free"
+
+  # This config is used only if the active-provider is set to "custom"
+  # On this setup you can insert a local / Custom translator provider
+  # If you would like to use this setup we suggest to install
+  # LibreTranslate because is the most used as a private server
+  # For a custom setup we suggest to follow the guide on the wiki page
+
+  custom-url: ""
+
+  # Insert the api key used from the Provider selected
+  # Only if the Provider requires it
+  # On the wiki page you can find all the methods to get the Api - Key
+  # for every Providers that requires it
+  # For LibreTranslate: https://portal.libretranslate.com/
+  # For Google: https://docs.cloud.google.com/translate/docs/setup?hl=en
+
+  api-key: "API-KEY"
+
+  # If you insert an email down here, MyMemory can reach 50000 chrs/day
+  # Use ONLY if you have MyMemory as Active Provider
+
+  email: ""
+
+  # Note: Some providers may require a stable internet
+  # connection to function correctly in real-time.
+
+# +------------------------------------------------------+
+# |                  CHAT & MESSAGES                     |
+# +------------------------------------------------------+
+
+chat:
+  # If enabled, MultiPlanet will handle chat rendering
+  # to show translated messages based on the language
+  # of the player who is reading.
+  # [Default: true]
+  use-internal-renderer: false
+
+# +------------------------------------------------------+
+# |                  DATABASE STORAGE                    |
+# +------------------------------------------------------+
+
+database:
+  # Choose how to store player data:
+  # - "sqlite": Creates a local file (languages.db) in the plugin folder.
+  # - "mysql": Connects to an online/remote database (requires setup below).
+  type: "sqlite"
+
+  # Configure this section ONLY if you have set type to "mysql"
+  mysql:
+    # The IP address or host of your MySQL server (e.g., 127.0.0.1 or db.example.com)
+    host: "localhost"
+
+    # The database port (Standard MySQL: 3306)
+    port: 3306
+
+    # The name of the database you created for the plugin
+    database: "multiplanet"
+
+    # Username for database access
+    username: "root"
+
+    # Password for database access
+    password: ""
+
+    # Enable SSL for secure connections (recommended for remote databases)
+    useSSL: false
+
+# +------------------------------------------------------+
+# |                   DATABASE INFO                      |
+# +------------------------------------------------------+
+# Language preferences will be saved automatically.
+# If using SQLite, the file will be created in the plugin folder.
+# Note: If you switch from SQLite to MySQL, data will NOT be
+# automatically transferred between the two systems.

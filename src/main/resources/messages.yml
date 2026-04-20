@@ -1,0 +1,35 @@
+# +------------------------------------------------------+
+# |                  MESSAGES SETTINGS                   |
+# +------------------------------------------------------+
+
+general:
+  # The global prefix for all plugin messages
+  prefix: "§b§lᴍᴜʟᴛɪᴘʟᴀɴᴇᴛ §8» §f"
+
+  # Message sent when a player doesn't have permissions
+  no-permission: "§cInsufficient permissions."
+
+  # Message sent when the plugin automatically set the lang to the player
+  auto-language: "§7Lingua impostata automaticamente: §f%language%"
+
+  # Message sent when a player hasn't choosed his language yet
+  choose-lang: "§7Scegli la tua lingua / Choose your language / Elige tu idioma"
+
+# +------------------------------------------------------+
+# |                   GUI & LANGUAGE                     |
+# +------------------------------------------------------+
+
+language:
+  # Message when language is updated (%language% placeholder)
+  updated: "Language set to: §b%language%"
+
+  # GUI Title
+  gui-title: "§8» §b§lSELECT LANGUAGE §8«"
+
+# +------------------------------------------------------+
+# |                   RELOAD COMMAND                     |
+# +------------------------------------------------------+
+
+reload:
+  # Message sent to the player/console after success
+  success: "§aConfigurations reloaded successfully!"

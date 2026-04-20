@@ -1,0 +1,17 @@
+C:\Users\matti\Desktop\OrionStudios\MultiPlanet\src\main\java\it\orionstudios\commands\ReloadCommand.java
+C:\Users\matti\Desktop\OrionStudios\MultiPlanet\src\main\java\it\orionstudios\database\DatabaseManager.java
+C:\Users\matti\Desktop\OrionStudios\MultiPlanet\src\main\java\it\orionstudios\guis\LanguageGUI.java
+C:\Users\matti\Desktop\OrionStudios\MultiPlanet\src\main\java\it\orionstudios\listeners\ChatTranslator.java
+C:\Users\matti\Desktop\OrionStudios\MultiPlanet\src\main\java\it\orionstudios\listeners\LangDetector.java
+C:\Users\matti\Desktop\OrionStudios\MultiPlanet\src\main\java\it\orionstudios\MultiPlanet.java
+C:\Users\matti\Desktop\OrionStudios\MultiPlanet\src\main\java\it\orionstudios\packets\PacketListener.java
+C:\Users\matti\Desktop\OrionStudios\MultiPlanet\src\main\java\it\orionstudios\placeholders\MultiPlanetExpansion.java
+C:\Users\matti\Desktop\OrionStudios\MultiPlanet\src\main\java\it\orionstudios\translations\providers\CustomTranslationProvider.java
+C:\Users\matti\Desktop\OrionStudios\MultiPlanet\src\main\java\it\orionstudios\translations\providers\GoogleFreeTranslateProvider.java
+C:\Users\matti\Desktop\OrionStudios\MultiPlanet\src\main\java\it\orionstudios\translations\providers\GoogleTranslateProvider.java
+C:\Users\matti\Desktop\OrionStudios\MultiPlanet\src\main\java\it\orionstudios\translations\providers\LibreTranslateFreeProvider.java
+C:\Users\matti\Desktop\OrionStudios\MultiPlanet\src\main\java\it\orionstudios\translations\providers\LibreTranslateProvider.java
+C:\Users\matti\Desktop\OrionStudios\MultiPlanet\src\main\java\it\orionstudios\translations\providers\MyMemoryProvider.java
+C:\Users\matti\Desktop\OrionStudios\MultiPlanet\src\main\java\it\orionstudios\translations\TranslationEngine.java
+C:\Users\matti\Desktop\OrionStudios\MultiPlanet\src\main\java\it\orionstudios\translations\TranslationManager.java
+C:\Users\matti\Desktop\OrionStudios\MultiPlanet\src\main\java\it\orionstudios\translations\TranslationProvider.java

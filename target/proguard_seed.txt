@@ -1,0 +1,16 @@
+it.orionstudios.MultiPlanet
+it.orionstudios.MultiPlanet: boolean debug
+it.orionstudios.MultiPlanet: MultiPlanet()
+it.orionstudios.MultiPlanet: void onEnable()
+it.orionstudios.MultiPlanet: void onDisable()
+it.orionstudios.MultiPlanet: it.orionstudios.MultiPlanet getInstance()
+it.orionstudios.MultiPlanet: it.orionstudios.translations.TranslationEngine getTranslationEngine()
+it.orionstudios.MultiPlanet: it.orionstudios.database.DatabaseManager getDatabaseManager()
+it.orionstudios.MultiPlanet: void logDebug(java.lang.String)
+it.orionstudios.MultiPlanet: void reloadPlugin()
+it.orionstudios.MultiPlanet: java.lang.String colorize(java.lang.String)
+it.orionstudios.MultiPlanet: java.lang.String getMessage(java.lang.String)
+it.orionstudios.commands.ReloadCommand
+it.orionstudios.guis.LanguageGUI
+it.orionstudios.listeners.ChatTranslator
+it.orionstudios.listeners.LangDetector
