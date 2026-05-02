@@ -5,12 +5,16 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import it.orionstudios.MultiPlanet;
 import it.orionstudios.translations.TranslationProvider;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import okhttp3.*;
+
+import java.util.concurrent.TimeUnit;
 
 public class GoogleTranslateProvider implements TranslationProvider {
+
+    private final OkHttpClient client = new OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build();
 
     @Override
     public String name() { return "google"; }
@@ -20,32 +24,32 @@ public class GoogleTranslateProvider implements TranslationProvider {
         String apiKey = MultiPlanet.getInstance().getConfig().getString("translator.api-key", "");
         if (apiKey.isEmpty()) return text;
 
-        String url = "https://translation.googleapis.com/language/translate/v2?key=" + apiKey;
-
-        JsonObject body = new JsonObject();
-        body.addProperty("q", text);
-        body.addProperty("target", targetLang);
-        if (!sourceLang.equalsIgnoreCase("auto")) {
-            body.addProperty("source", sourceLang);
-        }
-        body.addProperty("format", "text");
-
-        HttpClient client = HttpClient.newHttpClient();
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
+        HttpUrl url = HttpUrl.parse("https://translation.googleapis.com/language/translate/v2")
+                .newBuilder()
+                .addQueryParameter("key", apiKey)
                 .build();
 
-        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        JsonObject jsonBody = new JsonObject();
+        jsonBody.addProperty("q", text);
+        jsonBody.addProperty("target", targetLang);
+        if (!sourceLang.equalsIgnoreCase("auto")) {
+            jsonBody.addProperty("source", sourceLang);
+        }
+        jsonBody.addProperty("format", "text");
 
-        if (response.statusCode() == 200) {
-            JsonObject json = JsonParser.parseString(response.body()).getAsJsonObject();
+        RequestBody body = RequestBody.create(jsonBody.toString(), MediaType.get("application/json; charset=utf-8"));
+        Request request = new Request.Builder()
+                .url(url)
+                .post(body)
+                .build();
+
+        try (Response response = client.newCall(request).execute()) {
+            if (!response.isSuccessful()) return text;
+
+            String responseData = response.body().string();
+            JsonObject json = JsonParser.parseString(responseData).getAsJsonObject();
             JsonArray translations = json.getAsJsonObject("data").getAsJsonArray("translations");
             return translations.get(0).getAsJsonObject().get("translatedText").getAsString();
         }
-
-        MultiPlanet.getInstance().logDebug("Google API Error: " + response.body());
-        return text;
     }
 }

@@ -2,7 +2,7 @@ package it.orionstudios.listeners;
 
 import it.orionstudios.MultiPlanet;
 import it.orionstudios.database.DatabaseManager;
-import it.orionstudios.guis.LanguageGUI;
+import it.orionstudios.guis.LanguageGui;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -13,9 +13,9 @@ public class LangDetector implements Listener {
 
     private final MultiPlanet plugin;
     private final DatabaseManager database;
-    private final LanguageGUI langGui;
+    private final LanguageGui langGui;
 
-    public LangDetector(MultiPlanet plugin, DatabaseManager database, LanguageGUI langGui) {
+    public LangDetector(MultiPlanet plugin, DatabaseManager database, LanguageGui langGui) {
         this.plugin = plugin;
         this.database = database;
         this.langGui = langGui;

@@ -1,65 +1,116 @@
 package it.orionstudios.translations;
 
 import it.orionstudios.MultiPlanet;
+import it.orionstudios.translations.cache.TranslationCacheL3;
+import okhttp3.OkHttpClient;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class TranslationEngine {
-
     private final MultiPlanet plugin;
     private final Map<String, TranslationProvider> providers = new LinkedHashMap<>();
     private final Map<String, Map<Integer, String>> cache = new ConcurrentHashMap<>();
-    private final ExecutorService executor = Executors.newFixedThreadPool(4);
+    private final ExecutorService[] executors = new ExecutorService[3];
+    private final AtomicInteger balancerIndex = new AtomicInteger(0);
+    private final AtomicInteger messageCounter = new AtomicInteger(0);
+    private final Map<String, String> cacheL1 = Collections.synchronizedMap(new LinkedHashMap<String, String>(101, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+            return size() > 1000; // Massimo 1000 messaggi in Hot Cache
+        }
+    });
+    private final TranslationCacheL3 cacheL3;
+    private final OkHttpClient httpClient;
 
     public TranslationEngine(MultiPlanet plugin) {
         this.plugin = plugin;
-    }
+        this.cacheL3 = new TranslationCacheL3(plugin);
+        this.httpClient = new OkHttpClient.Builder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .build();
 
-    public void registerProvider(TranslationProvider provider) {
-        providers.put(provider.name(), provider);
-    }
-
-    public String translate(String sourceLang, String targetLang, String text) {
-        if (text == null || text.isBlank()) return text;
-        if (sourceLang.equalsIgnoreCase(targetLang)) return text;
-        int hash = text.hashCode();
-        String cacheKey = buildKey(sourceLang, targetLang);
-        String cached = getCached(cacheKey, hash);
-        if (cached != null) return cached;
-        TranslationProvider provider = getProvider();
-        if (provider == null) return text;
-        try {
-            String result = provider.translate(sourceLang, targetLang, text);
-            if (result == null || result.isBlank()) return text;
-            if (isSameLanguage(text, result)) return text;
-            putCache(cacheKey, hash, result);
-            return result;
-        } catch (Exception e) {
-            plugin.logDebug("[Translation ERROR] " + e.getMessage());
-            return text;
+        for (int i = 0; i < executors.length; i++) {
+            final int id = i;
+            executors[i] = Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "MultiPlanet-Worker-" + id);
+                t.setPriority(Thread.NORM_PRIORITY - 1);
+                return t;
+            });
         }
     }
-    private String buildKey(String s, String t) {
-        return s.toLowerCase() + "-" + t.toLowerCase();
+
+    public void incrementTrafficCount() {
+        messageCounter.incrementAndGet();
     }
-    private String getCached(String key, int hash) {
-        Map<Integer, String> map = cache.get(key);
-        if (map == null) return null;
-        return map.get(hash);
+
+    public CompletableFuture<String> translate(String sourceLang, String targetLang, String text) {
+        if (text == null || text.isBlank() || sourceLang.equalsIgnoreCase(targetLang)) {
+            return CompletableFuture.completedFuture(text);
+        }
+        int hash = text.hashCode();
+        String langPairKey = sourceLang.toLowerCase() + "-" + targetLang.toLowerCase();
+        String l1Key = langPairKey + ":" + hash;
+        if (cacheL1.containsKey(l1Key)) {
+            return CompletableFuture.completedFuture(cacheL1.get(l1Key));
+        }
+        Map<Integer, String> langMap = cache.get(langPairKey);
+        if (langMap != null && langMap.containsKey(hash)) {
+            String cached = langMap.get(hash);
+            cacheL1.put(l1Key, cached);
+            return CompletableFuture.completedFuture(cached);
+        }
+        String diskCached = cacheL3.get(langPairKey, hash);
+        if (diskCached != null) {
+            cache.computeIfAbsent(langPairKey, k -> new ConcurrentHashMap<>()).put(hash, diskCached);
+            cacheL1.put(l1Key, diskCached);
+            return CompletableFuture.completedFuture(diskCached);
+        }
+        return CompletableFuture.supplyAsync(() -> {
+            TranslationProvider provider = getProvider();
+            if (provider == null) return text;
+
+            try {
+                String translated = provider.translate(sourceLang, targetLang, text);
+
+                if (translated != null) {
+                    cache.computeIfAbsent(langPairKey, k -> new ConcurrentHashMap<>()).put(hash, translated);
+                    cacheL1.put(l1Key, translated);
+                    cacheL3.save(langPairKey, hash, translated);
+                    return translated;
+                }
+            } catch (Exception e) {
+                plugin.getAnalyticsManager().logError("MP-101", "Errore: " + e.getMessage());
+            }
+            return text;
+        }, executors[Math.abs(balancerIndex.getAndIncrement() % executors.length)]);
     }
-    private void putCache(String key, int hash, String value) {
-        cache.computeIfAbsent(key, k -> new ConcurrentHashMap<>())
-                .put(hash, value);
-    }
+
     private TranslationProvider getProvider() {
-        String name = plugin.getConfig().getString("translator.active-provider", "google");
+        String name = plugin.getConfig().getString("translator.active-provider", "google-free");
         return providers.get(name);
     }
-    private boolean isSameLanguage(String original, String translated) {
-        if (translated == null) return false;
-        String o = original.trim().toLowerCase();
-        String t = translated.trim().toLowerCase();
-        if (o.equals(t)) return true;
-        return o.length() > 10 && t.length() > 10 && o.equalsIgnoreCase(t);
+
+    public void registerProvider(TranslationProvider p) { providers.put(p.name(), p); }
+
+    public void warmup(List<String> texts, List<String> targetLanguages) {
+        plugin.logDebug("ENGINE: Avvio riscaldamento registri di memoria...");
+        for (String text : texts) {
+            for (String lang : targetLanguages) {
+                this.translate("auto", lang, text);
+            }
+        }
+    }
+    public TranslationCacheL3 getCacheL3() {
+        return cacheL3;
+    }
+    public void shutdown() {
+        plugin.logDebug("Saving on L3 Cache...");
+        for (ExecutorService executor : executors) {
+            executor.shutdown();
+        }
+        cacheL3.persist();
     }
 }

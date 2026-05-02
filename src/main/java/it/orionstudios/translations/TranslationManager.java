@@ -24,15 +24,24 @@ public class TranslationManager {
 
     public String getTranslatedMessage(String id, String targetLang) {
         MessageData data = activeMessages.get(id);
-        if (data == null) return "---";
+        if (data == null) {
+            plugin.logDebug("MANAGER: ID Messaggio " + id + " non trovato in memoria!");
+            return "---";
+        }
 
         if (data.sourceLang.equalsIgnoreCase(targetLang)) {
             return data.text;
         }
 
+        plugin.logDebug("MANAGER: Richiesta traduzione per ID " + id + " in " + targetLang);
+
+        java.util.concurrent.CompletableFuture<String> future =
+                plugin.getTranslationEngine().translate(data.sourceLang, targetLang, data.text);
+
         try {
-            return plugin.getTranslationEngine().translate(data.sourceLang, targetLang, data.text);
+            return future.get(800, java.util.concurrent.TimeUnit.MILLISECONDS);
         } catch (Exception e) {
+            plugin.logDebug("MANAGER: Timeout/Errore traduzione ID " + id + ": " + e.getMessage());
             return data.text;
         }
     }

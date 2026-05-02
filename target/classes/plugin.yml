@@ -1,6 +1,6 @@
 name: MultiPlanet
-version: 1.0
-main: com.multiplanet.MultiPlanet
+version: 0.0.8-Beta
+main: it.orionstudios.MultiPlanet
 api-version: 1.20
 depend: [ProtocolLib, PlaceholderAPI]
 
@@ -9,6 +9,8 @@ commands:
     description: Open language GUI
     usage: /language
     aliases: [lang]
-  langreload:
-    description: Reload plugi
-    usage: /langreload
+
+permissions:
+  multiplanet.admin:
+    default: op
+    description: MultiPlanet Admin Permission

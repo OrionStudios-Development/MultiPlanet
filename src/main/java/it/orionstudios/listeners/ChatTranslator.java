@@ -12,6 +12,9 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import me.clip.placeholderapi.PlaceholderAPI;
 
+import java.util.HashSet;
+import java.util.Set;
+
 public class ChatTranslator implements Listener {
 
     private final MultiPlanet plugin;
@@ -29,31 +32,41 @@ public class ChatTranslator implements Listener {
         Player sender = event.getPlayer();
         String senderLang = database.getPlayerLanguage(sender.getUniqueId());
         String text = PlainTextComponentSerializer.plainText().serialize(event.message());
-        String msgId = translationManager.addMessage(text, senderLang);
-        String placeholder = "%multiplanet_msg_" + msgId + "%";
-        if (plugin.getConfig().getBoolean("chat.use-internal-renderer", true)) {
 
-            // Impostiamo il renderer personalizzato
+        // Debug registrazione
+        String msgId = translationManager.addMessage(text, senderLang);
+        plugin.logDebug("CHAT: Registrato messaggio da " + sender.getName() + " (ID: " + msgId + ")");
+
+        String placeholder = "%multiplanet_msg_" + msgId + "%";
+
+        if (plugin.getConfig().getBoolean("chat.use-internal-renderer", true)) {
             event.renderer((source, sourceDisplayName, message, viewer) -> {
                 if (viewer instanceof Player playerViewer) {
-                    // Risolviamo il placeholder specificamente per chi sta leggendo (viewer)
+                    plugin.logDebug("RENDERER: Elaborazione per " + playerViewer.getName());
                     String resolvedText = PlaceholderAPI.setPlaceholders(playerViewer, placeholder);
 
-                    // Costruiamo il componente finale: <Nome> MessaggioTradotto
                     return Component.text()
                             .append(sourceDisplayName)
                             .append(Component.text(": "))
                             .append(Component.text(resolvedText))
                             .build();
                 }
-                // Fallback per la console o altri viewer non-player
                 return Component.text().append(sourceDisplayName).append(Component.text(": ")).append(message).build();
             });
-
         } else {
-            // Se il renderer interno è spento, inviamo solo il placeholder
-            // e speriamo che un plugin esterno (LPC, Essentials) lo traduca.
+            plugin.logDebug("CHAT: Renderer interno disabilitato, invio placeholder.");
             event.message(Component.text(placeholder));
+        }
+    }
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onChatPreFetch(AsyncChatEvent event) {
+        String text = PlainTextComponentSerializer.plainText().serialize(event.message());
+        Set<String> activeLangs = new HashSet<>();
+        for (Player p : org.bukkit.Bukkit.getOnlinePlayers()) {
+            activeLangs.add(database.getPlayerLanguage(p.getUniqueId()));
+        }
+        for (String lang : activeLangs) {
+            plugin.getTranslationEngine().translate("auto", lang, text);
         }
     }
 }

@@ -15,7 +15,7 @@ import java.util.UUID;
 import java.util.ArrayList;
 import java.util.List;
 
-public class LanguageGUI implements Listener {
+public class LanguageGui implements Listener {
 
     private final MultiPlanet plugin;
     private final DatabaseManager database;
@@ -25,27 +25,20 @@ public class LanguageGUI implements Listener {
     private final String EN_HEAD = "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvODgzMWM3M2Y1NDY4ZTg4OGMzMDE5ZTI4NDdlNDQyZGZhYTg4ODk4ZDUwY2NmMDFmZDJmOTE0YWY1NDRkNTM2OCJ9fX0=";
     private final String ES_HEAD = "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvMzJiZDQ1MjE5ODMzMDllMGFkNzZjMWVlMjk4NzQyODc5NTdlYzNkOTZmOGQ4ODkzMjRkYThjODg3ZTQ4NWVhOCJ9fX0=";
 
-    public LanguageGUI(MultiPlanet plugin, DatabaseManager dbManager) {
+    public LanguageGui(MultiPlanet plugin, DatabaseManager dbManager) {
         this.plugin = plugin;
         this.database = dbManager;
     }
 
     public void open(Player p) {
-        // Usiamo il titolo dal messages.yml
         String title = plugin.getMessage("language.gui-title");
         Inventory inv = Bukkit.createInventory(null, 54, title);
-
-        // Vetri di riempimento
         ItemStack filler = createItem(Material.GRAY_STAINED_GLASS_PANE, " ");
         ItemStack border = createItem(Material.CYAN_STAINED_GLASS_PANE, " ");
 
         for (int i = 0; i < 54; i++) inv.setItem(i, filler);
-
-        // Cornice decorativa
         int[] cyanSlots = {0, 1, 7, 8, 9, 17, 18, 26, 27, 35, 36, 44, 45, 46, 52, 53};
         for (int i : cyanSlots) inv.setItem(i, border);
-
-        // --- ITEM INFORMATIVI (Parte Superiore) ---
         inv.setItem(4, createInfoItem(Material.NETHER_STAR, "&#3498db&lMULTIPLANET NETWORK",
                 "&7Welcome to our translation system.",
                 "&7Select your language to customize",
@@ -66,8 +59,6 @@ public class LanguageGUI implements Listener {
                 "&7your profile and save it online.",
                 "",
                 "&2• &fNo restart required"));
-
-        // --- SELEZIONE LINGUE (Riga Bassa) ---
         inv.setItem(39, langItem("&#2ecc71&l» &a&lITALIANO &2&l«", "it", IT_HEAD,
                 "&7Scegliendo questa lingua otterrai",
                 "&7la traduzione completa di ogni",
@@ -75,7 +66,7 @@ public class LanguageGUI implements Listener {
                 "",
                 "&2&nClicca per confermare"));
 
-        inv.setItem(40, langItem("&#3498db&l» &3&lENGLISH &b&l«", "en", EN_HEAD,
+        inv.setItem(40, langItem("&#3498db&l» &3&lENGLISH &#3498db&l«", "en", EN_HEAD,
                 "&7By selecting this language, you",
                 "&7will receive all system messages",
                 "&7translated into &fEnglish&7.",
@@ -155,16 +146,21 @@ public class LanguageGUI implements Listener {
             langCode = "es";
             cleanName = "Español";
         }
-
         database.updatePlayerLanguage(p.getUniqueId(), langCode);
         p.closeInventory();
         p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.5f);
+
         String prefix = plugin.getMessage("general.prefix");
         String rawMsg = plugin.getMessage("language.updated");
         String msgWithPlaceholder = rawMsg.replace("%language%", cleanName);
-        String translatedMsg = plugin.getTranslationEngine().translate("en", langCode, msgWithPlaceholder);
-        p.sendMessage("");
-        p.sendMessage(prefix + MultiPlanet.colorize(translatedMsg));
-        p.sendMessage("");
+        plugin.getTranslationEngine().translate("en", langCode, msgWithPlaceholder)
+                .thenAccept(translatedMsg -> {
+                    Bukkit.getScheduler().runTask(plugin, () -> {
+                        p.sendMessage("");
+                        p.sendMessage(prefix + MultiPlanet.colorize(translatedMsg));
+                        p.sendMessage("");
+                    });
+                });
+        plugin.getAnalyticsManager().logJoin(p.getName(), langCode, false);
     }
 }

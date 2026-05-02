@@ -3,48 +3,39 @@ package it.orionstudios.translations.providers;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import it.orionstudios.translations.TranslationProvider;
-import java.net.URI;
-import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.stream.Collectors;
+import okhttp3.*;
+
+import java.util.concurrent.TimeUnit;
 
 public class LibreTranslateFreeProvider implements TranslationProvider {
+
+    private final OkHttpClient client = new OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build();
 
     @Override
     public String name() { return "libretranslate-free"; }
 
     @Override
     public String translate(String sourceLang, String targetLang, String text) throws Exception {
-        // Prepariamo i dati per il form-urlencoded
-        Map<String, String> formData = new HashMap<>();
-        formData.put("q", text);
-        formData.put("source", sourceLang.equalsIgnoreCase("auto") ? "auto" : sourceLang);
-        formData.put("target", targetLang);
-        formData.put("format", "text");
-
-        String requestBody = formData.entrySet().stream()
-                .map(e -> URLEncoder.encode(e.getKey(), StandardCharsets.UTF_8) + "=" + URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8))
-                .collect(Collectors.joining("&"));
-
-        HttpClient client = HttpClient.newHttpClient();
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create("https://libretranslate.de/translate"))
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .header("User-Agent", "Mozilla/5.0 (MultiPlanet-Translator)")
-                .POST(HttpRequest.BodyPublishers.ofString(requestBody))
+        FormBody formBody = new FormBody.Builder()
+                .add("q", text)
+                .add("source", sourceLang.equalsIgnoreCase("auto") ? "auto" : sourceLang)
+                .add("target", targetLang)
+                .add("format", "text")
                 .build();
 
-        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        Request request = new Request.Builder()
+                .url("https://libretranslate.de/translate")
+                .header("User-Agent", "Mozilla/5.0 (MultiPlanet-Translator)")
+                .post(formBody)
+                .build();
 
-        if (response.statusCode() == 200) {
-            JsonObject json = JsonParser.parseString(response.body()).getAsJsonObject();
+        try (Response response = client.newCall(request).execute()) {
+            if (!response.isSuccessful()) return text;
+            JsonObject json = JsonParser.parseString(response.body().string()).getAsJsonObject();
             return json.get("translatedText").getAsString();
         }
-        return text;
     }
 }

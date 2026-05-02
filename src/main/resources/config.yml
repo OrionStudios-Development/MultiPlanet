@@ -31,6 +31,8 @@ translator:
   # - "libretranslate-free" (Free alternative to LibreTranslate)
   # - "mymemory" (Free alternative)
   # - "custom"  (Use it only if you know what you're doing)
+  #
+  # [Default: google-free]
 
   active-provider: "google-free"
 
@@ -56,6 +58,16 @@ translator:
 
   email: ""
 
+  # This config refers to cache management,
+  # if enabled then you will see the creation of
+  # various .json files containing the various translations performed
+  #
+  # If activated this leads to a decrease in message delay in the long run
+  #
+  # [Default: false]
+  cache:
+    enabled: false
+
   # Note: Some providers may require a stable internet
   # connection to function correctly in real-time.
 
@@ -78,6 +90,8 @@ database:
   # Choose how to store player data:
   # - "sqlite": Creates a local file (languages.db) in the plugin folder.
   # - "mysql": Connects to an online/remote database (requires setup below).
+  #
+  # [Default: sqlite]
   type: "sqlite"
 
   # Configure this section ONLY if you have set type to "mysql"

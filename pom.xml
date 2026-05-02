@@ -6,7 +6,7 @@
 
     <groupId>it.orionstudios</groupId>
     <artifactId>MultiPlanet</artifactId>
-    <version>0.0.3</version>
+    <version>0.0.8</version>
     <packaging>jar</packaging>
 
     <name>MultiPlanet</name>
@@ -48,52 +48,38 @@
                     </execution>
                 </executions>
             </plugin>
-
             <plugin>
-                <groupId>com.github.wvengen</groupId>
-                <artifactId>proguard-maven-plugin</artifactId>
-                <version>2.6.1</version>
+                <groupId>com.yworks.maven.plugins</groupId>
+                <artifactId>yguard-maven-plugin</artifactId>
+                <version>1.0.0</version>
+
                 <executions>
                     <execution>
                         <phase>package</phase>
-                        <goals><goal>proguard</goal></goals>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+
+                        <configuration>
+                            <yguard>
+                                <inoutpair in="${project.build.directory}/${project.artifactId}-${project.version}-shaded.jar"
+                                           out="${project.build.directory}/${project.artifactId}-${project.version}-obf.jar"/>
+
+                                <rename>
+                                    <keep>
+                                        <class name="it.orionstudios.MultiPlanet"/>
+                                        <package name="org.bukkit"/>
+                                        <package name="net.md_5.bungee"/>
+                                        <method name="onCommand"/>
+                                        <method name="onTabComplete"/>
+                                        <method name="onCommand"/>
+                                        <method name="onTabComplete"/>
+                                    </keep>
+                                </rename>
+                            </yguard>
+                        </configuration>
                     </execution>
                 </executions>
-                <configuration>
-                    <proguardVersion>7.4.2</proguardVersion>
-                    <injar>${project.build.finalName}.jar</injar>
-                    <outjar>${project.build.finalName}-protected.jar</outjar>
-                    <obfuscate>true</obfuscate>
-                    <options>
-                        <option>-dontwarn</option>
-                        <option>-keep public class it.orionstudios.MultiPlanet { public *; }</option>
-
-                        <option>-keep public class * extends org.bukkit.plugin.java.JavaPlugin {
-                            public void onEnable();
-                            public void onDisable();
-                            }</option>
-
-                        <option>-keep public class * implements org.bukkit.event.Listener</option>
-                        <option>-keep public class * implements org.bukkit.command.CommandExecutor</option>
-
-                        <option>-repackageclasses 'it.orionstudios.internal'</option>
-                        <option>-allowaccessmodification</option>
-
-                        <option>-renamesourcefileattribute SourceFile</option>
-                        <option>-keepattributes Signature,RuntimeVisibleAnnotations,AnnotationDefault</option>
-                    </options>
-                    <libs>
-                        <lib>${java.home}/jmods/java.base.jmod</lib>
-                    </libs>
-                </configuration>
-                <dependencies>
-                    <dependency>
-                        <groupId>com.guardsquare</groupId>
-                        <artifactId>proguard-base</artifactId>
-                        <version>7.4.2</version>
-                        <scope>runtime</scope>
-                    </dependency>
-                </dependencies>
             </plugin>
         </plugins>
         <resources>
@@ -112,6 +98,19 @@
         <repository>
             <id>papermc-repo</id>
             <url>https://repo.papermc.io/repository/maven-public/</url>
+        </repository>
+        <repository>
+            <id>codemc-repo</id>
+            <url>https://repo.codemc.io/repository/maven-public/</url>
+        </repository>
+        <repository>
+            <id>jitpack</id>
+            <url>https://jitpack.io/</url>
+        </repository>
+        <repository>
+            <id>fancyinnovations-releases</id>
+            <name>FancyInnovations Repository</name>
+            <url>https://repo.fancyinnovations.com/releases</url>
         </repository>
     </repositories>
 
@@ -138,6 +137,23 @@
             <groupId>com.mojang</groupId>
             <artifactId>authlib</artifactId>
             <version>6.0.54</version> <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.github.decentsoftware-eu</groupId>
+            <artifactId>decentholograms</artifactId>
+            <version>2.9.9</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>de.oliver</groupId>
+            <artifactId>FancyHolograms</artifactId>
+            <version>2.10.0</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.squareup.okhttp3</groupId>
+            <artifactId>okhttp</artifactId>
+            <version>4.12.0</version>
         </dependency>
     </dependencies>
 </project>
