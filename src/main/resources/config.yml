@@ -5,7 +5,9 @@
 #  |_|  |_|\__,_|_|\__|_| |_|   |_|\__,_|_| |_|\___|\__|
 #
 #              Advanced Translation System
-#           Developed with ❤️ by OrionStudios
+#                  Version: 0.0.9 Vip
+#                Developed by OrionStudios
+#               Thank you for the support ❤️️
 #
 #     Wiki Page: https://multiplanet.orionstudios.it
 #
@@ -17,6 +19,18 @@
 # to the console to help you identify potential issues.
 # [Default: false]
 debug: false
+
+#
+# OrionStudios Api-Key.
+# To use MultiPlanet in his full form please go to:
+# https://multiplanet.orionstudios.it
+# Register or login with an account go in Client Area and
+# Buy a license, setup it, and link it
+# After that you have access to various functionality of the plugin
+#
+# There is a Free Package too that enables a few functionality too
+
+api-key: ""
 
 # +------------------------------------------------------+
 # |                TRANSLATION ENGINE                    |
@@ -81,6 +95,19 @@ chat:
   # of the player who is reading.
   # [Default: true]
   use-internal-renderer: false
+
+
+# Bypass Words
+# Here you can add Infinite words that will
+# automatically bypassed by the plugin.
+# So if the plugin finds these words
+# He will not translate them
+
+bypass_words:
+  - "Lifesteal"
+  - "OP"
+  - "Server"
+  - "OrionStudios"
 
 # +------------------------------------------------------+
 # |                  DATABASE STORAGE                    |

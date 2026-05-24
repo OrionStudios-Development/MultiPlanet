@@ -25,7 +25,7 @@ public class TranslationManager {
     public String getTranslatedMessage(String id, String targetLang) {
         MessageData data = activeMessages.get(id);
         if (data == null) {
-            plugin.logDebug("MANAGER: ID Messaggio " + id + " non trovato in memoria!");
+            plugin.logDebug("MANAGER: Message ID: " + id + " not found in memory","DEBUG");
             return "---";
         }
 
@@ -33,7 +33,7 @@ public class TranslationManager {
             return data.text;
         }
 
-        plugin.logDebug("MANAGER: Richiesta traduzione per ID " + id + " in " + targetLang);
+        plugin.logDebug("MANAGER: Requested Translation for message ID: " + id + " in language: " + targetLang,"DEBUG");
 
         java.util.concurrent.CompletableFuture<String> future =
                 plugin.getTranslationEngine().translate(data.sourceLang, targetLang, data.text);
@@ -41,7 +41,7 @@ public class TranslationManager {
         try {
             return future.get(800, java.util.concurrent.TimeUnit.MILLISECONDS);
         } catch (Exception e) {
-            plugin.logDebug("MANAGER: Timeout/Errore traduzione ID " + id + ": " + e.getMessage());
+            plugin.logDebug("MANAGER: Timeout/Error translation ID " + id + ": " + e.getMessage(),"DEBUG");
             return data.text;
         }
     }

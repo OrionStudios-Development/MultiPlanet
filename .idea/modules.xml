@@ -2,7 +2,7 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
-      <module fileurl="file://$PROJECT_DIR$/.idea/MultiPlanet.iml" filepath="$PROJECT_DIR$/.idea/MultiPlanet.iml" />
+      <module fileurl="file://$PROJECT_DIR$/MultiPlanet.iml" filepath="$PROJECT_DIR$/MultiPlanet.iml" />
     </modules>
   </component>
 </project>

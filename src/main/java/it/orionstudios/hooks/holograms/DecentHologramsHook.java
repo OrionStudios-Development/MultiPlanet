@@ -43,7 +43,7 @@ public class DecentHologramsHook implements HologramHook {
                     String newContent = "%multiplanet_translate_" + currentContent.replace("%", "___") + "%";
                     eu.decentsoftware.holograms.api.DHAPI.setHologramLine(holo, p, l, newContent);
 
-                    plugin.logDebug("Holo lines transformation: " + holo.getName() + " -> " + newContent);
+                    plugin.logDebug("Holo lines transformation: " + holo.getName() + " -> " + newContent, "DEBUG");
                 }
             }
             // Forza il refresh totale per tutti i player

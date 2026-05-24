@@ -177,7 +177,7 @@
         <div class="card">
             <h3>Peak Traffic</h3>
             <div class="val" id="peak">--:00</div>
-            <small>Ora di massimo carico</small>
+            <small>Maximum load time</small>
         </div>
     </div>
 
@@ -194,7 +194,7 @@
         </div>
         <div class="panel">
             <div class="panel-title"><i data-lucide="terminal" size="18"></i> REAL-TIME LOGS</div>
-            <div class="console" id="log">Connessione alla sessione...</div>
+            <div class="console" id="log">Connection to the session...</div>
         </div>
     </div>
 </div>
@@ -261,10 +261,10 @@
         if (p) {
             div.style.display = 'flex';
             document.getElementById('pName').innerText = query.toUpperCase();
-            document.getElementById('pLang').innerText = "Lingua: " + (p.lang || p);
+            document.getElementById('pLang').innerText = "Language: " + (p.lang || p);
             document.getElementById('pSkin').src = `https://mc-heads.net/avatar/${query}`;
         } else {
-            alert("Giocatore non trovato nella cache di questa sessione.");
+            alert("ERROR MP-104: Player not found");
             div.style.display = 'none';
         }
     }

@@ -5,7 +5,9 @@
 #  |_|  |_|\__,_|_|\__|_| |_|   |_|\__,_|_| |_|\___|\__|
 #
 #              Advanced Translation System
-#           Developed with ❤️ by OrionStudios
+#                  Version: 0.0.9 Vip
+#                Developed by OrionStudios
+#               Thank you for the support ❤️️
 #
 #     Wiki Page: https://multiplanet.orionstudios.it
 #
@@ -17,6 +19,18 @@
 # to the console to help you identify potential issues.
 # [Default: false]
 debug: false
+
+#
+# OrionStudios Api-Key.
+# To use MultiPlanet in his full form please go to:
+# https://multiplanet.orionstudios.it
+# Register or login with an account go in Client Area and
+# Buy a license, setup it, and link it
+# After that you have access to various functionality of the plugin
+#
+# There is a Free Package too that enables a few functionality too
+
+api-key: ""
 
 # +------------------------------------------------------+
 # |                TRANSLATION ENGINE                    |
@@ -31,6 +45,8 @@ translator:
   # - "libretranslate-free" (Free alternative to LibreTranslate)
   # - "mymemory" (Free alternative)
   # - "custom"  (Use it only if you know what you're doing)
+  #
+  # [Default: google-free]
 
   active-provider: "google-free"
 
@@ -56,6 +72,16 @@ translator:
 
   email: ""
 
+  # This config refers to cache management,
+  # if enabled then you will see the creation of
+  # various .json files containing the various translations performed
+  #
+  # If activated this leads to a decrease in message delay in the long run
+  #
+  # [Default: false]
+  cache:
+    enabled: false
+
   # Note: Some providers may require a stable internet
   # connection to function correctly in real-time.
 
@@ -70,6 +96,19 @@ chat:
   # [Default: true]
   use-internal-renderer: false
 
+
+# Bypass Words
+# Here you can add Infinite words that will
+# automatically bypassed by the plugin.
+# So if the plugin finds these words
+# He will not translate them
+
+bypass_words:
+  - "Lifesteal"
+  - "OP"
+  - "Server"
+  - "OrionStudios"
+
 # +------------------------------------------------------+
 # |                  DATABASE STORAGE                    |
 # +------------------------------------------------------+
@@ -78,6 +117,8 @@ database:
   # Choose how to store player data:
   # - "sqlite": Creates a local file (languages.db) in the plugin folder.
   # - "mysql": Connects to an online/remote database (requires setup below).
+  #
+  # [Default: sqlite]
   type: "sqlite"
 
   # Configure this section ONLY if you have set type to "mysql"

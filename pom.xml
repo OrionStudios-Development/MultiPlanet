@@ -6,7 +6,7 @@
 
     <groupId>it.orionstudios</groupId>
     <artifactId>MultiPlanet</artifactId>
-    <version>0.0.8</version>
+    <version>0.2.0</version>
     <packaging>jar</packaging>
 
     <name>MultiPlanet</name>
@@ -63,7 +63,7 @@
                         <configuration>
                             <yguard>
                                 <inoutpair in="${project.build.directory}/${project.artifactId}-${project.version}-shaded.jar"
-                                           out="${project.build.directory}/${project.artifactId}-${project.version}-obf.jar"/>
+                                           out="${project.build.directory}/${project.artifactId}.jar"/>
 
                                 <rename>
                                     <keep>
@@ -151,9 +151,21 @@
             <scope>provided</scope>
         </dependency>
         <dependency>
+            <groupId>net.luckperms</groupId>
+            <artifactId>api</artifactId>
+            <version>5.4</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
             <groupId>com.squareup.okhttp3</groupId>
             <artifactId>okhttp</artifactId>
             <version>4.12.0</version>
+        </dependency>
+        <dependency>
+            <groupId>com.github.NEZNAMY</groupId>
+            <artifactId>TAB-API</artifactId>
+            <version>6.0.0</version>
+            <scope>provided</scope>
         </dependency>
     </dependencies>
 </project>

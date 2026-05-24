@@ -50,10 +50,10 @@ public class TranslationCacheL3 {
             Map<String, Map<Integer, String>> loaded = gson.fromJson(reader, type);
             if (loaded != null) {
                 loaded.forEach((k, v) -> diskCache.put(k, new ConcurrentHashMap<>(v)));
-                plugin.logDebug("CACHE-L3: Caricate " + getTotalEntries() + " traduzioni dalla cartella cache.");
+                plugin.logDebug("CACHE-L3: Uploaded " + getTotalEntries() + " translations from the cache","DEBUG");
             }
         } catch (Exception e) {
-            plugin.logDebug("CACHE-L3: Errore caricamento: " + e.getMessage());
+            plugin.logDebug("CACHE-L3: Error: " + e.getMessage(),"DEBUG");
         }
     }
 
@@ -62,9 +62,9 @@ public class TranslationCacheL3 {
 
         try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8)) {
             gson.toJson(diskCache, writer);
-            plugin.logDebug("CACHE-L3: Salvataggio in /cache/ completato.");
+            plugin.logDebug("CACHE-L3: Saving in /cache/ ","DEBUG");
         } catch (IOException e) {
-            plugin.logDebug("CACHE-L3: Errore salvataggio disco: " + e.getMessage());
+            plugin.logDebug("CACHE-L3: Error with the disk: " + e.getMessage(),"DEBUG");
         }
     }
 

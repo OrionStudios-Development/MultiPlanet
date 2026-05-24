@@ -7,43 +7,45 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class AnalyticsManager {
-    // Statistiche Utenti
     private String lastUser = "Nessuno", lastLang = "N/A";
     private int manualChanges = 0, autoChanges = 0;
     private final Map<String, Integer> playerMsgCount = new ConcurrentHashMap<>();
-    private final Map<String, String> playerLangs = new ConcurrentHashMap<>();
     private final Map<String, String> playerDatabase = new ConcurrentHashMap<>();
-
-    // Statistiche Messaggi
+    private final Map<String, Integer> playerChatHits = new ConcurrentHashMap<>();
+    private final Map<String, Integer> playerGuiHits = new ConcurrentHashMap<>();
+    private final Map<String, Integer> playerHoloHits = new ConcurrentHashMap<>();
     private final AtomicInteger totalChat = new AtomicInteger(0);
     private final AtomicInteger translatedChat = new AtomicInteger(0);
     private final AtomicInteger missedChat = new AtomicInteger(0);
-
-    // Categorie e Cache
     private final Map<String, Integer> categories = new ConcurrentHashMap<>(Map.of("chat", 0, "gui", 0, "holograms", 0));
     private int l1 = 0, l2 = 0, l3 = 0;
-
-    // Errori
     private final List<String> errorLog = Collections.synchronizedList(new ArrayList<>());
 
     public void logJoin(String name, String lang, boolean auto) {
-        this.lastUser = name; this.lastLang = lang;
+        this.lastUser = name;
+        this.lastLang = lang;
         if (auto) autoChanges++; else manualChanges++;
         playerDatabase.put(name.toLowerCase(), lang);
     }
 
     public void logMessage(String name, String lang, String cat, boolean success, boolean fromCache, int cacheLevel) {
+        String lowerName = name.toLowerCase();
         if (cat.equalsIgnoreCase("CHAT")) totalChat.incrementAndGet();
-
         if (!success) {
             missedChat.incrementAndGet();
             return;
         }
-
         if (cat.equalsIgnoreCase("CHAT")) translatedChat.incrementAndGet();
         categories.merge(cat.toLowerCase(), 1, Integer::sum);
-        playerMsgCount.merge(name, 1, Integer::sum);
-        playerLangs.put(name, lang);
+        playerMsgCount.merge(lowerName, 1, Integer::sum);
+        if (cat.equalsIgnoreCase("CHAT")) {
+            playerChatHits.merge(lowerName, 1, Integer::sum);
+        } else if (cat.equalsIgnoreCase("GUI")) {
+            playerGuiHits.merge(lowerName, 1, Integer::sum);
+        } else if (cat.equalsIgnoreCase("HOLOGRAMS") || cat.equalsIgnoreCase("HOLOGRAPHIC DISPLAYS")) {
+            playerHoloHits.merge(lowerName, 1, Integer::sum);
+        }
+        playerDatabase.putIfAbsent(lowerName, lang);
 
         if (fromCache) {
             if (cacheLevel == 1) l1++;
@@ -68,16 +70,30 @@ public class AnalyticsManager {
         data.put("total_chat_messages", totalChat.get());
         data.put("translated_chat_messages", translatedChat.get());
         data.put("missed_translations", missedChat.get());
-        data.put("cache_l1", l1); data.put("cache_l2", l2); data.put("cache_l3", l3);
+        data.put("cache_l1", l1);
+        data.put("cache_l2", l2);
+        data.put("cache_l3", l3);
         data.put("categories", categories);
         data.put("errors", errorLog);
         data.put("peak_hour", java.time.LocalTime.now().getHour());
-        String top = playerMsgCount.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse("N/A");
+        String top = playerMsgCount.entrySet().stream()
+                .max(Map.Entry.comparingByValue())
+                .map(Map.Entry::getKey)
+                .orElse("Nessuno");
         data.put("top_sender", top);
         data.put("top_sender_count", playerMsgCount.getOrDefault(top, 0));
-        data.put("top_sender_lang", playerLangs.getOrDefault(top, "N/A"));
+        data.put("top_sender_lang", playerDatabase.getOrDefault(top, "N/A"));
         Map<String, Object> pDb = new HashMap<>();
-        playerDatabase.forEach((n, l) -> pDb.put(n, Map.of("lang", l)));
+        playerDatabase.keySet().forEach(name -> {
+            Map<String, Object> stats = new HashMap<>();
+            stats.put("lang", playerDatabase.get(name));
+            stats.put("total_messages", playerMsgCount.getOrDefault(name, 0));
+            stats.put("chat_hits", playerChatHits.getOrDefault(name, 0));
+            stats.put("gui_hits", playerGuiHits.getOrDefault(name, 0));
+            stats.put("hologram_hits", playerHoloHits.getOrDefault(name, 0));
+
+            pDb.put(name, stats);
+        });
         data.put("player_database", pDb);
 
         return data;

@@ -9,9 +9,13 @@ import com.comphenix.protocol.events.PacketEvent;
 import com.comphenix.protocol.wrappers.WrappedChatComponent;
 import it.orionstudios.MultiPlanet;
 import it.orionstudios.database.DatabaseManager;
+import it.orionstudios.listeners.ChatTranslator;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
+import net.luckperms.api.LuckPerms;
+import net.luckperms.api.LuckPermsProvider;
+import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
 import java.util.concurrent.CompletableFuture;
@@ -23,10 +27,14 @@ public class PacketListener {
     private final MultiPlanet plugin;
     private final DatabaseManager database;
     private final LegacyComponentSerializer legacySerializer = LegacyComponentSerializer.legacySection();
+    private LuckPerms luckPerms;
 
     public PacketListener(MultiPlanet plugin, DatabaseManager dbManager) {
         this.plugin = plugin;
         this.database = dbManager;
+        if (Bukkit.getPluginManager().isPluginEnabled("LuckPerms")) {
+            this.luckPerms = LuckPermsProvider.get();
+        }
     }
 
     public void register() {
@@ -70,32 +78,46 @@ public class PacketListener {
             String legacyText = legacySerializer.serialize(originalComponent);
 
             if (legacyText.isBlank() || isTechnical(legacyText)) return;
-
             if (legacyText.contains("multiplanet_msg_")) return;
 
-            plugin.logDebug("PACKET: Intercettato pacchetto per " + receiver.getName() + ": " + legacyText);
+            // 🛑 LOG DEBUG 1
+            plugin.logDebug("[PACKET] Ricevuto: " + legacyText, "DEBUG");
+
+            // FASE 1: Estrazione totale (Conversione in formato printf %d e %s)
+            ChatTranslator.TranslationBypass.BypassResult bypass = ChatTranslator.TranslationBypass.stripAll(legacyText, receiver);
+            String templateText = bypass.getTemplate();
+
+            // 🛑 LOG DEBUG 2
+            plugin.logDebug("[PACKET] Trasformato in: " + templateText, "DEBUG");
 
             String targetLang = database.getPlayerLanguage(receiver.getUniqueId());
-            CompletableFuture<String> future = plugin.getTranslationEngine().translate("auto", targetLang, legacyText);
+            CompletableFuture<String> future = plugin.getTranslationEngine().translate("auto", targetLang, templateText);
 
             try {
-                String translated = future.get(1500, TimeUnit.MILLISECONDS);
+                String translatedTemplate = future.get(1500, TimeUnit.MILLISECONDS);
 
-                if (translated != null && !translated.equalsIgnoreCase(legacyText)) {
-                    plugin.logDebug("PACKET: Tradotto con successo per " + receiver.getName());
-                    Component translatedComponent = legacySerializer.deserialize(translated);
+                if (translatedTemplate != null && !translatedTemplate.equalsIgnoreCase(templateText)) {
+
+                    // FASE 2: Ripristino nativo tramite String.format() di Java
+                    String finalMessage = ChatTranslator.TranslationBypass.restoreAll(translatedTemplate, bypass.getExtractedArgs());
+
+                    // 🛑 LOG DEBUG 3
+                    plugin.logDebug("[PACKET] Tradotto e inviato a [" + receiver.getName() + "]: " + finalMessage, "DEBUG");
+
+                    Component translatedComponent = legacySerializer.deserialize(finalMessage);
                     setJsonInPacket(packet, GsonComponentSerializer.gson().serialize(translatedComponent));
                     plugin.getAnalyticsManager().logMessage(receiver.getName(), targetLang, "CHAT", true, false, 0);
                 } else {
-                    plugin.logDebug("PACKET: Nessuna traduzione necessaria per " + legacyText);
+                    String finalMessage = ChatTranslator.TranslationBypass.restoreAll(templateText, bypass.getExtractedArgs());
+                    plugin.logDebug("[PACKET] Nessuna traduzione necessaria per [" + receiver.getName() + "]: " + finalMessage, "DEBUG");
                     plugin.getAnalyticsManager().logMessage(receiver.getName(), targetLang, "CHAT", false, false, 0);
                 }
             } catch (TimeoutException e) {
-                plugin.logDebug("PACKET: Timeout API per " + receiver.getName());
+                plugin.logDebug("[PACKET] Timeout API per " + receiver.getName() + " sul messaggio: " + templateText, "DEBUG");
                 plugin.getAnalyticsManager().logMessage(receiver.getName(), targetLang, "CHAT", false, false, 0);
             }
         } catch (Exception e) {
-            plugin.logDebug("PACKET: Errore critico: " + e.getMessage());
+            plugin.logDebug("[PACKET] Errore Critico: " + e.getMessage(), "DEBUG");
         }
     }
 

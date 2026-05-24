@@ -61,6 +61,6 @@ public class LangDetector implements Listener {
             return "Spagnolo";
         }
 
-        return null; // Lingua non supportata (es. fr, de, ru)
+        return null;
     }
 }

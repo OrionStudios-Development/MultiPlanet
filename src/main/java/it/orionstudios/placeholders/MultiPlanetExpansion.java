@@ -47,19 +47,55 @@ public class MultiPlanetExpansion extends PlaceholderExpansion {
             String targetLang = database.getPlayerLanguage(player.getUniqueId());
             boolean wasSmallCaps = isSmallCaps(rawText);
             String normalized = normalizeSmallCaps(rawText);
+
+            // 1. Estraiamo i colori dal testo normalizzato completo
             List<ColorAnchor> anchors = extractColorAnchors(normalized);
+
+            // 2. Rimuoviamo i codici colore per la traduzione
             String cleanText = normalized.replaceAll("(&#[a-fA-F0-9]{6}|&[0-9a-fk-orx])", "");
-            java.util.concurrent.CompletableFuture<String> future =
-                    plugin.getTranslationEngine().translate("auto", targetLang, cleanText);
-            if (!future.isDone()) {
-                return MultiPlanet.colorize(rawText);
+
+            // 3. Dividiamo il testo e traduciamo SOLO le parti non-placeholder
+            // Usiamo il lookahead/lookbehind per mantenere i delimitatori ___ nello split
+            String[] tokens = cleanText.split("(?<=___)|(?=___)");
+            StringBuilder finalTextBuilder = new StringBuilder();
+            boolean inPlaceholder = false;
+
+            for (String token : tokens) {
+                if (token.equals("___")) {
+                    inPlaceholder = !inPlaceholder;
+                    finalTextBuilder.append("%"); // Lo trasformiamo già nel % finale per PAPI
+                    continue;
+                }
+
+                if (inPlaceholder) {
+                    // È un placeholder! Lo teniamo esattamente com'è, senza tradurlo
+                    finalTextBuilder.append(token);
+                } else {
+                    // È testo normale! Lo mandiamo al traduttore asincrono
+                    if (!token.trim().isEmpty()) {
+                        java.util.concurrent.CompletableFuture<String> future =
+                                plugin.getTranslationEngine().translate("auto", targetLang, token);
+
+                        if (!future.isDone()) {
+                            // Se il motore non ha ancora la traduzione in cache, per ora usiamo il testo originale
+                            finalTextBuilder.append(token);
+                        } else {
+                            finalTextBuilder.append(future.join());
+                        }
+                    } else {
+                        finalTextBuilder.append(token); // Mantiene spazi vuoti o punteggiatura tra i placeholder
+                    }
+                }
             }
-            String translated = future.join();
-            String cleanedTranslated = translated.replace(" ___ ", "___").replace(" ___", "___").replace("___ ", "___");
-            String readyForPapi = cleanedTranslated.replaceAll("___(.*?)___", "%$1%");
+
+            String readyForPapi = finalTextBuilder.toString();
+
+            // 4. Applichiamo SmallCaps se necessario
             if (wasSmallCaps) {
                 readyForPapi = convertToSmallCaps(readyForPapi);
             }
+
+            // 5. Riapplichiamo i colori e formattiamo con PAPI
             String coloredResult = reapplyColors(readyForPapi, anchors);
             return MultiPlanet.colorize(me.clip.placeholderapi.PlaceholderAPI.setPlaceholders(player, coloredResult));
         }

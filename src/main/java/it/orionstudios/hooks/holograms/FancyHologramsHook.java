@@ -7,6 +7,7 @@ import it.orionstudios.MultiPlanet;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
+import java.util.ArrayList;
 import java.util.List;
 
 public class FancyHologramsHook implements HologramHook {
@@ -26,43 +27,39 @@ public class FancyHologramsHook implements HologramHook {
 
     @Override
     public void patchHolograms(Player player) {
-        String lang = plugin.getDatabaseManager().getPlayerLanguage(player.getUniqueId());
-
         for (Hologram holo : FancyHologramsPlugin.get().getHologramManager().getHolograms()) {
-
-            // FancyHolograms separa i dati (Data) dalla logica dell'entità
             if (holo.getData() instanceof TextHologramData textData) {
-                List<String> lines = textData.getText();
-                boolean changed = false;
+                List<String> currentLines = textData.getText();
+                List<String> newLines = new ArrayList<>();
+                boolean wasModified = false;
 
-                // Creiamo una nuova lista per le linee tradotte
-                java.util.List<String> translatedLines = new java.util.ArrayList<>();
-
-                for (String line : lines) {
+                for (String line : currentLines) {
                     if (line == null || line.isEmpty()) {
-                        translatedLines.add(line);
+                        newLines.add(line);
                         continue;
                     }
-                    String lineToTranslate = line;
-                    java.util.concurrent.CompletableFuture<String> future =
-                            plugin.getTranslationEngine().translate("auto", lang, lineToTranslate);
 
-                    if (future.isDone()) {
-                        String translated = future.join();
-                        if (translated != null && !translated.equalsIgnoreCase(lineToTranslate)) {
-                            translatedLines.add(translated);
-                            changed = true;
-                        } else {
-                            translatedLines.add(lineToTranslate);
-                        }
-                    } else {
-                        translatedLines.add(lineToTranslate);
+                    // Evitiamo loop se è già stato patchato
+                    if (line.contains("%multiplanet_translate_")) {
+                        newLines.add(line);
+                        continue;
                     }
+
+                    // FIX: Usiamo lo stesso identico standard di DecentHolograms!
+                    // Sostituiamo i % con ___ in modo che MultiPlanetExpansion possa leggerli correttamente.
+                    String newContent = "%multiplanet_translate_" + line.replace("%", "___") + "%";
+                    newLines.add(newContent);
+                    wasModified = true;
+
+                    plugin.logDebug("FancyHolo lines transformation: " + holo.getData().getName() + " -> " + newContent, "DEBUG");
                 }
 
-                if (changed) {
-                    holo.showHologram(player);
-                    holo.refreshHologram(player);
+                if (wasModified) {
+                    textData.setText(newLines);
+                    for (Player onlinePlayer : Bukkit.getOnlinePlayers()) {
+                        holo.hideHologram(onlinePlayer);
+                        holo.showHologram(onlinePlayer);
+                    }
                 }
             }
         }
