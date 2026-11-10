@@ -43,7 +43,6 @@ MultiPlanet is designed to preserve the original appearance and functionality of
 | Spigot | ✅ |
 | Paper | ✅ |
 | Purpur | ✅ |
-| Velocity | ✅ |
 
 Compatibility may vary depending on the MultiPlanet release.
 
