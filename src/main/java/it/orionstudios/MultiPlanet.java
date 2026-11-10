@@ -1,6 +1,5 @@
 package it.orionstudios;
 
-import com.github.retrooper.packetevents.PacketEvents;
 import eu.decentsoftware.holograms.api.holograms.HologramManager;
 import it.orionstudios.commands.LanguageCommand;
 import it.orionstudios.database.DatabaseManager;
@@ -22,9 +21,7 @@ import it.orionstudios.listeners.PluginNameProtectorListener;
 import it.orionstudios.utils.PluginNameProtector;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.FileConfiguration;
-import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.plugin.messaging.PluginMessageListener;
 import java.io.*;
 import java.net.URLClassLoader;
 import java.util.*;

@@ -5,11 +5,9 @@ import it.orionstudios.MultiPlanet;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.configuration.ConfigurationSection;
-import org.bukkit.entity.Player;
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.JedisPool;
 import redis.clients.jedis.JedisPoolConfig;
-
 import java.io.File;
 import java.sql.*;
 import java.time.Duration;
@@ -420,40 +418,6 @@ public class DatabaseManager {
         @SuppressWarnings("deprecation")
         OfflinePlayer target = Bukkit.getOfflinePlayer(playerName);
         updatePlayerLanguage(target.getUniqueId(), lang);
-    }
-
-    public void loadPlayerDataAsync(Player player) {
-        if (player == null) return;
-
-        UUID uuid = player.getUniqueId();
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-            try {
-                checkConnection();
-
-                if ("redis".equals(type)) {
-                    try (Jedis jedis = redisPool.getResource()) {
-                        String lang = jedis.get(playerLanguageKey(uuid));
-                        if (lang != null && VALID_LANGUAGES.contains(lang.toLowerCase(Locale.ROOT))) {
-                            langCache.put(uuid, lang);
-                        }
-                    }
-                    return;
-                }
-
-                try (PreparedStatement statement = connection.prepareStatement(
-                        "SELECT lang FROM player_languages WHERE uuid = ?")) {
-                    statement.setString(1, uuid.toString());
-                    try (ResultSet result = statement.executeQuery()) {
-                        if (result.next()) {
-                            String lang = result.getString("lang");
-                            if (lang != null) langCache.put(uuid, lang);
-                        }
-                    }
-                }
-            } catch (SQLException e) {
-                plugin.getLogger().warning("Unable to load player language: " + e.getMessage());
-            }
-        });
     }
     @Deprecated
     public synchronized String getCachedTranslation(String cacheType, String cacheKey) {
