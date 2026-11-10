@@ -3,25 +3,42 @@ package it.orionstudios.translations.providers;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonParser;
 import it.orionstudios.translations.TranslationProvider;
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.Response;
+import okhttp3.*;
+
+import java.io.IOException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 public class GoogleFreeTranslateProvider implements TranslationProvider {
 
-    private final OkHttpClient client = new OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .build();
+    private final OkHttpClient client;
+
+    public GoogleFreeTranslateProvider() {
+        Dispatcher dispatcher = new Dispatcher();
+        dispatcher.setMaxRequestsPerHost(20);
+        dispatcher.setMaxRequests(64);
+
+        this.client = new OkHttpClient.Builder()
+                .dispatcher(dispatcher)
+                .connectTimeout(3, TimeUnit.SECONDS)
+                .readTimeout(4, TimeUnit.SECONDS)
+                .build();
+    }
 
     @Override
     public String name() { return "google-free"; }
 
     @Override
-    public String translate(String sourceLang, String targetLang, String text) throws Exception {
-        String url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl="
-                + sourceLang + "&tl=" + targetLang + "&dt=t&q=" + java.net.URLEncoder.encode(text, "UTF-8");
+    public CompletableFuture<String> translate(String sourceLang, String targetLang, String text) {
+        CompletableFuture<String> future = new CompletableFuture<>();
+        String url;
+        try {
+            url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl="
+                    + sourceLang + "&tl=" + targetLang + "&dt=t&q=" + java.net.URLEncoder.encode(text, "UTF-8");
+        } catch (Exception e) {
+            future.completeExceptionally(e);
+            return future;
+        }
 
         Request request = new Request.Builder()
                 .url(url)
@@ -30,18 +47,33 @@ public class GoogleFreeTranslateProvider implements TranslationProvider {
                 .header("Referer", "https://translate.google.com/")
                 .build();
 
-        try (Response response = client.newCall(request).execute()) {
-            if (!response.isSuccessful()) throw new RuntimeException("Unexpected code " + response);
-
-            String body = response.body().string();
-            JsonArray arr = JsonParser.parseString(body).getAsJsonArray();
-            StringBuilder result = new StringBuilder();
-            JsonArray sentences = arr.get(0).getAsJsonArray();
-
-            for (int i = 0; i < sentences.size(); i++) {
-                result.append(sentences.get(i).getAsJsonArray().get(0).getAsString());
+        client.newCall(request).enqueue(new Callback() {
+            @Override
+            public void onFailure(Call call, IOException e) {
+                future.completeExceptionally(e);
             }
-            return result.toString();
-        }
+
+            @Override
+            public void onResponse(Call call, Response response) {
+                try (Response r = response) {
+                    if (!r.isSuccessful()) {
+                        future.completeExceptionally(new RuntimeException("Unexpected code " + r));
+                        return;
+                    }
+                    String body = r.body().string();
+                    JsonArray arr = JsonParser.parseString(body).getAsJsonArray();
+                    JsonArray sentences = arr.get(0).getAsJsonArray();
+                    StringBuilder result = new StringBuilder();
+                    for (int i = 0; i < sentences.size(); i++) {
+                        result.append(sentences.get(i).getAsJsonArray().get(0).getAsString());
+                    }
+                    future.complete(result.toString());
+                } catch (Exception e) {
+                    future.completeExceptionally(e);
+                }
+            }
+        });
+
+        return future;
     }
 }

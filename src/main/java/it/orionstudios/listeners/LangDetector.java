@@ -45,20 +45,17 @@ public class LangDetector implements Listener {
         }
     }
 
-    /**
-     * Mappa i codici locale di Minecraft nelle lingue supportate dal plugin.
-     */
     private String mapClientLocale(String locale) {
         if (locale == null) return null;
 
         String lowerLocale = locale.toLowerCase();
 
         if (lowerLocale.startsWith("it")) {
-            return "Italiano";
+            return "it";
         } else if (lowerLocale.startsWith("en")) {
-            return "Inglese";
+            return "en";
         } else if (lowerLocale.startsWith("es")) {
-            return "Spagnolo";
+            return "es";
         }
 
         return null;

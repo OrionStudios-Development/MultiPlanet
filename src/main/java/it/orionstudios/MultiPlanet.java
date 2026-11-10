@@ -1,147 +1,204 @@
-
 package it.orionstudios;
 
-import com.comphenix.protocol.ProtocolLibrary;
-import com.google.gson.Gson;
+import com.github.retrooper.packetevents.PacketEvents;
 import eu.decentsoftware.holograms.api.holograms.HologramManager;
-import it.orionstudios.analytics.AnalyticsManager;
 import it.orionstudios.commands.LanguageCommand;
 import it.orionstudios.database.DatabaseManager;
+import it.orionstudios.extensions.internal.ExtensionManager;
+import it.orionstudios.guis.ConfirmGuiListener;
 import it.orionstudios.guis.LanguageGui;
 import it.orionstudios.hooks.holograms.DecentHologramsHook;
 import it.orionstudios.hooks.holograms.FancyHologramsHook;
 import it.orionstudios.hooks.holograms.HologramHook;
-import it.orionstudios.hooks.holograms.UniversalPacketHologramHook;
+import it.orionstudios.listeners.*;
+import it.orionstudios.listeners.ActionBarListener;
 import it.orionstudios.listeners.ChatTranslator;
-import it.orionstudios.listeners.GuiListener;
-import it.orionstudios.listeners.LangDetector;
-import it.orionstudios.packets.PacketListener;
+import it.orionstudios.listeners.PacketListener;
 import it.orionstudios.placeholders.MultiPlanetExpansion;
 import it.orionstudios.translations.TranslationEngine;
-import it.orionstudios.translations.TranslationManager;
+import it.orionstudios.translations.cache.TranslationCache;
 import it.orionstudios.translations.providers.*;
-import okhttp3.*;
+import it.orionstudios.listeners.PluginNameProtectorListener;
+import it.orionstudios.utils.PluginNameProtector;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
-import java.io.File;
-import java.io.IOException;
-import java.nio.file.Files;
+import org.bukkit.plugin.messaging.PluginMessageListener;
+import java.io.*;
+import java.net.URLClassLoader;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
+import java.util.logging.Level;
 
 public class MultiPlanet extends JavaPlugin {
 
     private static MultiPlanet instance;
     private TranslationEngine translationEngine;
-    private TranslationManager translationManager;
     private DatabaseManager dbManager;
+    private TranslationCache translationCache;
     private FileConfiguration messagesConfig;
     public boolean debug;
     private HologramManager hologramManager;
-    private AnalyticsManager analyticsManager;
     private final List<HologramHook> registeredHooks = new ArrayList<>();
-    private final OkHttpClient httpClient = new OkHttpClient();
     private final List<Map<String, String>> logBuffer = Collections.synchronizedList(new ArrayList<>());
-    private String activeVipKey = "NOT_SET";
     private LanguageCommand languageCommand;
     private GuiListener guiListener;
-
+    private it.orionstudios.extensions.internal.ExtensionManager extensionManager;
+    private URLClassLoader libraryClassLoader;
+    private boolean shuttingDown = false;
+    private TitlesListener titlesListener;
+    private ActionBarListener actionBarListener;
+    private PacketListener packetListener;
     @Override
     public void onEnable() {
         instance = this;
+        shuttingDown = false;
         saveDefaultConfig();
+        debug = getConfig().getBoolean("debug", false);
         createMessagesConfig();
 
-        this.dbManager = new DatabaseManager(this);
-        this.translationEngine = new TranslationEngine(this);
+        try {
+            dbManager = new DatabaseManager(this);
+            translationCache = new TranslationCache(this);
+            translationCache.start().orTimeout(10, TimeUnit.SECONDS).join();
+            translationEngine = new TranslationEngine(this, translationCache);
+            registerProviders();
+            PluginNameProtector.refreshPluginNames();
+            Bukkit.getPluginManager().registerEvents(
+                    new PluginNameProtectorListener(), this
+            );
 
-        if (getServer().getPluginManager().isPluginEnabled("DecentHolograms")) {
-            this.hologramManager = eu.decentsoftware.holograms.api.DecentHologramsAPI.get().getHologramManager();
-        }
+            languageCommand = new LanguageCommand(this, translationCache);
+            if (getCommand("language") != null) {
+                getCommand("language").setExecutor(languageCommand);
+                getCommand("language").setTabCompleter(languageCommand);
+            } else {
+                getLogger().warning("Internal Error: MP-001");
+            }
 
-        this.translationManager = new TranslationManager(this, dbManager);
-        setupHooks();
-        UniversalPacketHologramHook universalHook = new UniversalPacketHologramHook(this, this.getDatabaseManager());
-        this.languageCommand = new LanguageCommand(this);
-        getCommand("language").setExecutor(this.languageCommand);
-        getCommand("language").setTabCompleter(this.languageCommand);
-        getServer().getPluginManager().registerEvents(new LanguageGui(this, dbManager), this);
-        getServer().getPluginManager().registerEvents(new LangDetector(this, dbManager, new LanguageGui(this, dbManager)), this);
-        getServer().getPluginManager().registerEvents(new GuiListener(this), this);
-        getServer().getPluginManager().registerEvents(new ChatTranslator(this, translationManager, dbManager), this);
-        if (universalHook.isAvailable()) {
-            universalHook.patchHolograms(null);
-            this.getLogger().info("UniversalPacketHologramHook registrato e attivo per tutti i plugin esterni!");
-        }
-        getServer().getScheduler().runTaskTimer(this, () -> {
-            for (Player onlinePlayer : Bukkit.getOnlinePlayers()) {
-                for (HologramHook hook : registeredHooks) {
-                    if (onlinePlayer != null && onlinePlayer.isOnline()) {
-                        hook.patchHolograms(onlinePlayer);
+            titlesListener = new TitlesListener(this);
+            actionBarListener = new ActionBarListener(this);
+
+            LanguageGui languageGui = new LanguageGui(this, dbManager);
+            getServer().getPluginManager().registerEvents(languageGui, this);
+            getServer().getPluginManager().registerEvents(new LangDetector(this, dbManager, languageGui), this);
+
+            guiListener = new GuiListener(this);
+            getServer().getPluginManager().registerEvents(guiListener, this);
+            getServer().getPluginManager().registerEvents(new ConfirmGuiListener(this), this);
+            getServer().getPluginManager().registerEvents(new ChatTranslator(this, dbManager), this);
+
+            if (getServer().getPluginManager().isPluginEnabled("TAB")) {
+                it.orionstudios.hooks.tab.TabTranslator tabTranslator =
+                        new it.orionstudios.hooks.tab.TabTranslator(this, dbManager);
+                tabTranslator.registerExtension();
+            }
+
+            if (getServer().getPluginManager().isPluginEnabled("packetevents")) {
+                packetListener = new PacketListener(this, dbManager);
+                packetListener.register();
+            } else {
+                getLogger().warning("Error 601: Missing Dependency (PacketEvents)");
+            }
+
+            if (getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+                new MultiPlanetExpansion(this, dbManager).register();
+            } else {
+                getLogger().warning("Error 601: Missing Dependency (PlaceHolderAPI)");
+            }
+
+            if (getServer().getPluginManager().isPluginEnabled("DecentHolograms")) {
+                hologramManager = eu.decentsoftware.holograms.api.DecentHologramsAPI.get().getHologramManager();
+            }
+
+            Bukkit.getScheduler().runTask(this, () -> {
+                setupHooks();
+                getEnabledMessage();
+            });
+
+            Bukkit.getScheduler().runTaskTimer(this, () -> {
+                if (shuttingDown || registeredHooks.isEmpty()) return;
+                if (!getConfig().getBoolean("translation.holograms-auto-patch", false)) return;
+
+                for (HologramHook hook : new ArrayList<>(registeredHooks)) {
+                    try {
+                        if (hook instanceof DecentHologramsHook dh) {
+                            dh.patchAllHolograms();
+                        } else if (hook instanceof FancyHologramsHook fh) {
+                            fh.patchAllHolograms();
+                        }
+                    } catch (Exception e) {
+                        getLogger().log(Level.WARNING, "Error MP-111.4: " + hook.getPluginName(), e);
                     }
                 }
-            }
-        }, 100L, 100L);
-        if (getServer().getPluginManager().isPluginEnabled("TAB")) {
-            it.orionstudios.hooks.tab.TabTranslator tabTranslator = new it.orionstudios.hooks.tab.TabTranslator(this, dbManager);
-            tabTranslator.registerExtension();
-        } else {
-            getLogger().warning("Plugin TAB non trovato. L'integrazione delle traduzioni per la Tablist non sarà attiva.");
+            }, 200L, 200L);
+
+            new it.orionstudios.utils.CheckUpdates(this).startCheck();
+            loadExtensions();
+        } catch (Exception e) {
+            getLogger().log(Level.SEVERE, "Critic Error while enabling MultiPlanet", e);
+            getServer().getPluginManager().disablePlugin(this);
         }
-        getServer().getScheduler().runTaskTimerAsynchronously(this, () -> {
-            if (translationEngine != null) {
-                translationEngine.getCacheL3().persist();
-                logDebug("CACHE-L3: Saving...", "DEBUG");
-            }
-        }, 20 * 60 * 30L, 20 * 60 * 30L);
-
-        registerProviders();
-
-        this.analyticsManager = new AnalyticsManager();
-        new PacketListener(this, dbManager).register();
-        new MultiPlanetExpansion(this, translationManager, dbManager).register();
-        this.debug = getConfig().getBoolean("debug", true);
-
-        warmup();
-        loadLicense();
-        getEnabledMessage();
     }
 
-    private void warmup() {
-        List<String> commonPhrases = Arrays.asList(
-                "joined the game",
-                "left the game",
-                "Welcome to the server!",
-                "staff is now online"
-        );
-        List<String> mainLangs = Arrays.asList("it", "en", "es");
-
-        translationEngine.warmup(commonPhrases, mainLangs);
-    }
 
     @Override
     public void onDisable() {
-        if (this.dbManager != null) {
-            this.dbManager.closeConnection();
+        shuttingDown = true;
+        if (extensionManager != null) extensionManager.shutdown();
+        try {
+            if (packetListener != null) {
+                packetListener.shutdown();
+                packetListener = null;
+            }
+
+            if (titlesListener != null) {
+                titlesListener.shutdown();
+                titlesListener = null;
+            }
+
+            if (actionBarListener != null) {
+                actionBarListener.shutdown();
+                actionBarListener = null;
+            }
+
+            if (guiListener != null) {
+                guiListener.shutdown();
+                guiListener = null;
+            }
+        } catch (Exception e) {
+            getLogger().log(Level.WARNING, "Error while closing PacketEvents Listener", e);
         }
-        if (getServer().getPluginManager().getPlugin("ProtocolLib") != null) {
-            ProtocolLibrary.getProtocolManager().removePacketListeners(this);
-            ProtocolLibrary.getProtocolManager().getAsynchronousManager().unregisterAsyncHandlers(this);
+
+        if (translationEngine != null) {
+            try {
+                translationEngine.shutdown();
+            } catch (Exception e) {
+                getLogger().log(Level.WARNING, "Error while closing TranslationEngine", e);
+            }
         }
-        if (this.translationEngine != null) {
-            this.translationEngine.shutdown();
+
+        if (translationCache != null) translationCache.close();
+
+        if (dbManager != null) {
+            try {
+                dbManager.closeConnection();
+            } catch (Exception e) {
+                getLogger().log(Level.WARNING, "Error while closing the database", e);
+            }
         }
+
+        registeredHooks.clear();
+        instance = null;
+        getLogger().info("MultiPlanet disabled");
     }
 
     private void registerProviders() {
-        this.translationEngine.registerProvider(new GoogleFreeTranslateProvider());
-        this.translationEngine.registerProvider(new MyMemoryProvider());
-        this.translationEngine.registerProvider(new GoogleTranslateProvider());
-        this.translationEngine.registerProvider(new LibreTranslateProvider());
-        this.translationEngine.registerProvider(new LibreTranslateFreeProvider());
-        this.translationEngine.registerProvider(new CustomTranslationProvider());
-        //this.translationEngine.registerProvider(new OrionCloudProvider());
+        if (translationEngine == null) return;
+        translationEngine.registerProvider(new GoogleFreeTranslateProvider());
+        translationEngine.registerProvider(new MyMemoryProvider());
+        translationEngine.registerProvider(new GoogleTranslateProvider());
     }
 
     public static MultiPlanet getInstance() {
@@ -152,60 +209,51 @@ public class MultiPlanet extends JavaPlugin {
         return translationEngine;
     }
 
+    public TranslationCache getCache() {
+        return translationCache;
+    }
+
     public DatabaseManager getDatabaseManager() {
         return dbManager;
     }
 
-    public AnalyticsManager getAnalyticsManager() {
-        return analyticsManager;
+    public ExtensionManager getExtensionManager() {
+        return extensionManager;
     }
 
-    public void logDebug(String msg, String type) {
+    private void loadExtensions() {
+        this.extensionManager = new it.orionstudios.extensions.internal.ExtensionManager(this);
+        this.extensionManager.loadAll();
+    }
+
+    public void logDebug(String message, String type) {
         if (!debug) return;
-
-        getLogger().info("[" + type + "] " + msg);
-
-        Map<String, String> logEntry = new HashMap<>();
-        logEntry.put("message", msg);
-        logEntry.put("type", type);
-        logEntry.put("timestamp", java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")));
-
-        String json = new Gson().toJson(Collections.singletonList(logEntry));
-
-        RequestBody body = RequestBody.create(json, MediaType.get("application/json; charset=utf-8"));
-        Request request = new Request.Builder()
-                .url("http://api.orionstudios.it:3000/api/debug")
-                .header("x-vip-key", "v189y5u60j")
-                .post(body)
-                .build();
-
-        httpClient.newCall(request).enqueue(new Callback() {
-            @Override public void onFailure(Call call, IOException e) {}
-            @Override public void onResponse(Call call, Response response) throws IOException {
-                response.close();
-            }
-        });
+        getLogger().info("[" + type + "] " + message);
     }
+
     public void reloadPlugin() {
         reloadConfig();
-        if (this.guiListener != null) {
-            this.guiListener.clearCache();
-        }
+        debug = getConfig().getBoolean("debug", false);
         createMessagesConfig();
-        this.debug = getConfig().getBoolean("debug", true);
-        if (this.translationEngine != null) {
-        } else {
-            this.translationEngine = new TranslationEngine(this);
+
+        if (guiListener != null) guiListener.clearCache();
+
+        if (translationEngine != null) {
+            translationEngine.reloadCustomTranslations();
+            translationEngine.warmUp();
         }
-        registerProviders();
+
+        getLogger().info("MultiPlanet reloaded");
     }
+
     private void getEnabledMessage() {
-        String RESET  = "\u001B[0m";
-        String CYAN   = "\u001B[36m";
+        String RESET = "\u001B[0m";
+        String CYAN = "\u001B[36m";
         String PURPLE = "\u001B[35m";
-        String BLUE   = "\u001B[34m";
-        String GREEN  = "\u001B[32m";
-        String GRAY   = "\u001B[90m";
+        String BLUE = "\u001B[34m";
+        String GREEN = "\u001B[32m";
+        String GRAY = "\u001B[90m";
+
         System.out.println(CYAN + "  __  __       _ _   _ " + PURPLE + "  ____  _                  _ " + RESET);
         System.out.println(CYAN + " |  \\/  |_   _| | |_(_) " + PURPLE + "|  _ \\| | __ _ _ __   ___| |_" + RESET);
         System.out.println(CYAN + " | |\\/| | | | | | __| | " + PURPLE + "| |_) | |/ _` | '_ \\ / _ \\ __|" + RESET);
@@ -213,75 +261,68 @@ public class MultiPlanet extends JavaPlugin {
         System.out.println(CYAN + " |_|  |_|\\__,_|_|\\__|_|" + PURPLE + " |_|   |_|\\__,_|_| |_|\\___|\\__|" + RESET);
         System.out.println(GRAY + " ---------------------------------------------------------- " + RESET);
         System.out.println(GREEN + "  Status:    " + RESET + "Plugin successfully enabled!");
-        System.out.println(GREEN + "  Version:   " + RESET + "0.2.0");
-        System.out.println(BLUE  + "  Author:    " + RESET + "DonalDuckyy");
-        System.out.println(BLUE  + "  Studio:    " + RESET + "OrionStudios");
+        System.out.println(GREEN + "  Version:   " + RESET + getPluginMeta().getVersion());
+        System.out.println(BLUE + "  Author:    " + RESET + "DonalDuckyy");
+        System.out.println(BLUE + "  Studio:    " + RESET + "OrionStudios");
+
         if (!registeredHooks.isEmpty()) {
-            StringBuilder hooksList = new StringBuilder();
-            for (int i = 0; i < registeredHooks.size(); i++) {
-                hooksList.append(registeredHooks.get(i).getPluginName());
-                if (i < registeredHooks.size() - 1) {
-                    hooksList.append(", ");
-                }
-            }
-            System.out.println(BLUE + "  Hooks:     " + RESET + hooksList);
+            StringJoiner hooks = new StringJoiner(", ");
+            for (HologramHook hook : registeredHooks) hooks.add(hook.getPluginName());
+            System.out.println(BLUE + "  Hooks:     " + RESET + hooks);
         }
+
         System.out.println(GRAY + " ---------------------------------------------------------- " + RESET);
     }
+
     private void createMessagesConfig() {
-        java.io.File messagesConfigFile = new java.io.File(getDataFolder(), "messages.yml");
-        if (!messagesConfigFile.exists()) {
-            messagesConfigFile.getParentFile().mkdirs();
+        File file = new File(getDataFolder(), "messages.yml");
+        if (!file.exists()) {
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
             saveResource("messages.yml", false);
         }
-        messagesConfig = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(messagesConfigFile);
-    }
-    public void loadLicense() {
-        File file = new File(getDataFolder(), ".license.dat");
-        if (file.exists()) {
-            try {
-                String content = Files.readString(file.toPath());
-                this.activeVipKey = new String(Base64.getDecoder().decode(content));
-                getLogger().info("Licenza caricata correttamente.");
-            } catch (Exception e) {
-                getLogger().warning("Impossibile leggere il file di licenza.");
-            }
-        }
+        messagesConfig = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(file);
     }
 
-    public String getVipKey() {
-        return activeVipKey;
-    }
     public static String colorize(String message) {
         if (message == null || message.isEmpty()) return "";
+
         java.util.regex.Pattern pattern = java.util.regex.Pattern.compile("&#[a-fA-F0-9]{6}");
         java.util.regex.Matcher matcher = pattern.matcher(message);
+
         while (matcher.find()) {
             String color = message.substring(matcher.start() + 1, matcher.end());
             message = message.replace("&" + color, net.md_5.bungee.api.ChatColor.of(color).toString());
             matcher = pattern.matcher(message);
         }
+
         return net.md_5.bungee.api.ChatColor.translateAlternateColorCodes('&', message);
     }
+
     public String getMessage(String path) {
-        String msg = messagesConfig.getString(path);
-        if (msg == null) return "§cMissing path: " + path;
-        return colorize(msg);
+        String message = messagesConfig.getString(path);
+        return message == null ? "§cMissing path: " + path : colorize(message);
     }
+
     private void setupHooks() {
-        DecentHologramsHook dh = new DecentHologramsHook(this, hologramManager);
-        if (dh.isAvailable()) {
-            registeredHooks.add(dh);
+        registeredHooks.clear();
+
+        if (getServer().getPluginManager().isPluginEnabled("DecentHolograms") && hologramManager != null) {
+            try {
+                DecentHologramsHook dh = new DecentHologramsHook(this, hologramManager);
+                if (dh.isAvailable()) registeredHooks.add(dh);
+            } catch (Exception e) {
+                getLogger().log(Level.WARNING, "Error MP-113, open a ticket on our server discord, discord.orionstudios.it", e);
+            }
         }
 
-        FancyHologramsHook fh = new FancyHologramsHook(this);
-        if (fh.isAvailable()) {
-            registeredHooks.add(fh);
-        }
-    }
-    public void updateAllHolograms(Player player) {
-        for (HologramHook hook : registeredHooks) {
-            hook.patchHolograms(player);
+        if (getServer().getPluginManager().isPluginEnabled("FancyHolograms")) {
+            try {
+                FancyHologramsHook fh = new FancyHologramsHook(this);
+                if (fh.isAvailable()) registeredHooks.add(fh);
+            } catch (Exception e) {
+                getLogger().log(Level.WARNING, "Error MP-113, open a ticket on our server discord, discord.orionstudios.it", e);
+            }
         }
     }
 }

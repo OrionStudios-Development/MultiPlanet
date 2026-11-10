@@ -1,187 +1,361 @@
+
 package it.orionstudios.listeners;
 
 import it.orionstudios.MultiPlanet;
 import it.orionstudios.database.DatabaseManager;
-import it.orionstudios.translations.TranslationManager;
+import it.orionstudios.translations.cache.TranslationCache;
+import it.orionstudios.utils.PluginNameProtector;
+import io.papermc.paper.chat.ChatRenderer;
 import io.papermc.paper.event.player.AsyncChatEvent;
+import me.clip.placeholderapi.PlaceholderAPI;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
-import net.luckperms.api.LuckPerms;
-import net.luckperms.api.LuckPermsProvider;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import me.clip.placeholderapi.PlaceholderAPI;
 
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class ChatTranslator implements Listener {
 
+    private static final String REVISION = "chat-plugin-debug-v4";
+    private static final String DEFAULT_LAYOUT = "%luckperms_prefix%%player_name%§8> §f%message%";
+
     private final MultiPlanet plugin;
-    private final TranslationManager translationManager;
     private final DatabaseManager database;
-    private LuckPerms luckPerms;
+    private final TranslationCache cache;
+    private final PlainTextComponentSerializer plain = PlainTextComponentSerializer.plainText();
+    private final LegacyComponentSerializer legacy = LegacyComponentSerializer.legacySection();
+    private final Map<TranslationCache.Key, CompletableFuture<String>> inFlight = new ConcurrentHashMap<>();
 
-    public ChatTranslator(MultiPlanet plugin, TranslationManager translationManager, DatabaseManager dbManager) {
+    public ChatTranslator(MultiPlanet plugin, DatabaseManager database) {
         this.plugin = plugin;
-        this.translationManager = translationManager;
-        this.database = dbManager;
-        if (Bukkit.getPluginManager().isPluginEnabled("LuckPerms")) {
-            this.luckPerms = LuckPermsProvider.get();
-        }
+        this.database = database;
+        this.cache = plugin.getCache();
     }
 
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void onChat(AsyncChatEvent event) {
-        Player sender = event.getPlayer();
-        String senderLang = database.getPlayerLanguage(sender.getUniqueId());
-        String text = PlainTextComponentSerializer.plainText().serialize(event.message());
+    private static String debugText(String text) {
+        if (text == null) return "null";
+        String compact = text.replace("\n", "\\n").replace("\r", "\\r");
+        return compact.length() > 180 ? compact.substring(0, 180) + "..." : compact;
+    }
 
-        // Isolamento posizionale per la chat nativa
-        TranslationBypass.BypassResult bypass = TranslationBypass.stripAll(text, sender);
-        String templateText = bypass.getTemplate();
+    private String bypassFingerprint() {
+        return plugin.getConfig().getStringList("bypass_words").stream()
+                .filter(word -> word != null && !word.isBlank())
+                .map(word -> word.toLowerCase(Locale.ROOT).trim())
+                .distinct()
+                .sorted()
+                .toList()
+                .toString();
+    }
 
-        String msgId = translationManager.addMessage(templateText, senderLang);
-        plugin.logDebug("CHAT: Registrato ID: " + msgId + " | Template: " + templateText, "DEBUG");
+    private String normalizeLanguage(String language) {
+        return language == null || language.isBlank()
+                ? "en"
+                : language.toLowerCase(Locale.ROOT);
+    }
 
-        String placeholder = "%multiplanet_msg_" + msgId + "%";
+    private TranslationCache.Key createKey(String text, String language) {
+        return new TranslationCache.Key(
+                TranslationCache.Area.CHAT,
+                normalizeLanguage(language),
+                "PLAYER_CHAT",
+                "global",
+                text,
+                REVISION + "-bypass-" + bypassFingerprint()
+        );
+    }
 
-        if (plugin.getConfig().getBoolean("chat.use-internal-renderer", true)) {
-            event.renderer((source, sourceDisplayName, message, viewer) -> {
-                if (viewer instanceof Player playerViewer) {
-                    String resolvedTemplate = PlaceholderAPI.setPlaceholders(playerViewer, placeholder);
-                    String finalMessage = TranslationBypass.restoreAll(resolvedTemplate, bypass.getExtractedArgs());
+    private String getCached(String text, String language) {
+        return cache.getIfPresent(createKey(text, language));
+    }
 
-                    return Component.text()
-                            .append(sourceDisplayName)
-                            .append(Component.text(": "))
-                            .append(Component.text(finalMessage))
-                            .build();
+    private CompletableFuture<String> translateCached(
+            String text,
+            String language,
+            UUID senderId,
+            String senderName,
+            boolean internalMode
+    ) {
+        String target = normalizeLanguage(language);
+        TranslationCache.Key key = createKey(text, target);
+
+        String ready = cache.getIfPresent(key);
+        plugin.logDebug("[CHAT] lang=" + target + " cacheRAM=" + (ready != null) + " source=" + debugText(text), "PROTECT");
+        if (ready != null) {
+            return CompletableFuture.completedFuture(ready);
+        }
+
+        CompletableFuture<String> future = inFlight.computeIfAbsent(key, ignored -> {
+            CompletableFuture<String> result = new CompletableFuture<>();
+
+            cache.lookup(key).whenComplete((stored, lookupError) -> {
+                plugin.logDebug("[CHAT] cacheDB=" + (stored != null) + " error=" + (lookupError != null), "PROTECT");
+                if (stored != null) {
+                    result.complete(stored);
+                    return;
                 }
-                return Component.text().append(sourceDisplayName).append(Component.text(": ")).append(message).build();
+
+                if (lookupError != null) {
+                    plugin.logDebug(
+                            "Error while reading chat cache: " + lookupError.getMessage(),
+                            "CACHE"
+                    );
+                }
+
+                try {
+                    PluginNameProtector.ProtectedText protectedText =
+                            PluginNameProtector.protect(text);
+
+                    plugin.getTranslationEngine().translateWithContext(
+                            "auto",
+                            target,
+                            protectedText.text(),
+                            senderId,
+                            senderName,
+                            internalMode
+                    ).whenComplete((translated, translationError) -> {
+                        if (translationError != null) {
+                            result.completeExceptionally(translationError);
+                            return;
+                        }
+
+                        try {
+                            plugin.logDebug("[CHAT] provider=" + debugText(translated), "PROTECT");
+                            String restored = translated == null
+                                    ? null
+                                    : protectedText.restore(translated);
+
+                            plugin.logDebug("[CHAT] restored=" + debugText(restored) + " fallback=" + text.equals(restored), "PROTECT");
+                            if (restored == null || restored.isBlank()) {
+                                result.complete(text);
+                                return;
+                            }
+
+                            cache.save(key, restored).whenComplete((unused, saveError) -> {
+                                if (saveError != null) {
+                                    plugin.logDebug(
+                                            "Error while saving chat translation: " + saveError.getMessage(),
+                                            "CACHE"
+                                    );
+                                }
+                            });
+
+                            result.complete(restored);
+                        } catch (Exception e) {
+                            result.completeExceptionally(e);
+                        }
+                    });
+                } catch (Exception e) {
+                    result.completeExceptionally(e);
+                }
             });
-        } else {
-            event.message(Component.text(placeholder));
-        }
-    }
 
-    @EventHandler(priority = EventPriority.LOWEST)
-    public void onChatPreFetch(AsyncChatEvent event) {
-        Player sender = event.getPlayer();
-        String senderLang = database.getPlayerLanguage(sender.getUniqueId());
-
-        String text = PlainTextComponentSerializer.plainText().serialize(event.message());
-        TranslationBypass.BypassResult bypass = TranslationBypass.stripAll(text, sender);
-        String templateText = bypass.getTemplate();
-
-        Set<String> activeLangs = new HashSet<>();
-        for (Player p : Bukkit.getOnlinePlayers()) {
-            activeLangs.add(database.getPlayerLanguage(p.getUniqueId()));
-        }
-        for (String lang : activeLangs) {
-            plugin.getTranslationEngine().translate(senderLang, lang, templateText);
-        }
-    }
-    // ========================================================
-    // UTILITY DI BYPASS CORRETTA E OTTIMIZZATA
-    // ========================================================
-    public static class TranslationBypass {
-
-        // Cerca prefissi chat generici stabili SOLO se la stringa contiene i caratteri di split
-        private static final Pattern CHAT_HEADER_PATTERN = Pattern.compile("^([^»:]*?\\b[A-Za-z0-9_]{3,16}\\b[^»:]*?\\s*[»:]\\s*)");
-
-        // Identifica URL web completi in modo che non vengano distrutti o tradotti
-        private static final Pattern URL_PATTERN = Pattern.compile("https?://[^\\s]+");
-
-        // Trova i numeri reali ma SOLO se non fanno parte di codici colore o formattazioni hex
-        private static final Pattern SAFE_NUMBER_PATTERN = Pattern.compile("(?<!§|&|\\d)\\b\\d+([.,]\\d+)*\\b");
-
-        public static class BypassResult {
-            private final String template;
-            private final List<String> extractedArgs;
-
-            public BypassResult(String template, List<String> extractedArgs) {
-                this.template = template;
-                this.extractedArgs = extractedArgs;
-            }
-
-            public String getTemplate() { return template; }
-            public List<String> getExtractedArgs() { return extractedArgs; }
-        }
-
-        public static BypassResult stripAll(String input, Player sender) {
-            if (input == null || input.isEmpty()) {
-                return new BypassResult("", new ArrayList<>());
-            }
-
-            // Ignoriamo i messaggi già elaborati
-            if (input.contains("%multiplanet_msg_") || input.contains("$s")) {
-                return new BypassResult(input, new ArrayList<>());
-            }
-
-            List<String> extractedArgs = new ArrayList<>();
-            StringBuilder templateBuilder = new StringBuilder();
-
-            int lastIndex = 0;
-            int argIndex = 1;
-
-            // FIX: Controlliamo l'header SOLO se nel testo sono presenti i separatori storici della chat.
-            // Se l'utente scrive solo "SI" o "OK", questo blocco viene saltato intelligentemente.
-            if (input.contains("»") || input.contains(":")) {
-                Matcher headerMatcher = CHAT_HEADER_PATTERN.matcher(input);
-                if (headerMatcher.find() && headerMatcher.start() == 0) {
-                    String header = headerMatcher.group(1);
-                    if (!header.contains("http")) {
-                        extractedArgs.add(header);
-                        templateBuilder.append("%").append(argIndex).append("$s");
-                        argIndex++;
-                        lastIndex = headerMatcher.end();
-                    }
-                }
-            }
-
-            // Elaborazione lineare del resto del testo (o di tutto il testo se non c'era l'header)
-            String remainingText = input.substring(lastIndex);
-            Matcher mainMatcher = Pattern.compile("(" + URL_PATTERN.pattern() + ")|(" + SAFE_NUMBER_PATTERN.pattern() + ")").matcher(remainingText);
-
-            int remainingLastIndex = 0;
-            StringBuilder remainingBuilder = new StringBuilder();
-
-            while (mainMatcher.find()) {
-                // Prende il testo normale prima del match (le parole vere e proprie)
-                remainingBuilder.append(remainingText, remainingLastIndex, mainMatcher.start());
-
-                String match = mainMatcher.group();
-                extractedArgs.add(match);
-
-                remainingBuilder.append("%").append(argIndex).append("$s");
-                argIndex++;
-
-                remainingLastIndex = mainMatcher.end();
-            }
-
-            remainingBuilder.append(remainingText.substring(remainingLastIndex));
-            templateBuilder.append(remainingBuilder);
-
-            return new BypassResult(templateBuilder.toString(), extractedArgs);
-        }
-
-        public static String restoreAll(String template, List<String> args) {
-            if (template == null) return null;
-            if (args == null || args.isEmpty()) return template;
-
-            String result = template;
-            for (int i = 1; i <= args.size(); i++) {
-                result = result.replace("%" + i + "$s", args.get(i - 1));
-            }
             return result;
+        });
+        future.whenComplete((value, error) -> inFlight.remove(key, future));
+        return future;
+    }
+
+    private void warmTranslation(
+            String text,
+            String language,
+            UUID senderId,
+            String senderName,
+            boolean internalMode
+    ) {
+        translateCached(text, language, senderId, senderName, internalMode)
+                .exceptionally(error -> {
+                    plugin.logDebug(
+                            "Chat translation failed: " + error.getMessage(),
+                            "CHAT"
+                    );
+                    return text;
+                });
+    }
+
+    private Component replaceMessage(
+            ChatRenderer renderer,
+            Player source,
+            Component displayName,
+            Component originalMessage,
+            String translated,
+            net.kyori.adventure.audience.Audience viewer
+    ) {
+        Component replacement = Component.text(translated)
+                .style(originalMessage.style());
+
+        return renderer.render(source, displayName, replacement, viewer);
+    }
+
+    private void sendInternal(
+            Player viewer,
+            UUID senderId,
+            String senderName,
+            String layout,
+            String message
+    ) {
+        if (!viewer.isOnline()) return;
+
+        Player sender = Bukkit.getPlayer(senderId);
+        if (sender == null || !sender.isOnline()) return;
+
+        String prefix = layout;
+        String token = "\uE100MULTIPLANET_MESSAGE\uE101";
+
+        prefix = prefix.replace("%message%", token);
+
+        if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+            prefix = PlaceholderAPI.setPlaceholders(sender, prefix);
         }
+
+        int position = prefix.indexOf(token);
+
+        if (position < 0) {
+            viewer.sendMessage(legacy.deserialize(prefix)
+                    .append(Component.text(message)));
+            return;
+        }
+
+        String before = prefix.substring(0, position);
+        String after = prefix.substring(position + token.length());
+
+        Component output = legacy.deserialize(before)
+                .append(Component.text(message))
+                .append(legacy.deserialize(after));
+
+        viewer.sendMessage(output);
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onChat(AsyncChatEvent event) {
+        if (!plugin.getConfig().getBoolean("translation.chat", true)) return;
+
+        Player sender = event.getPlayer();
+        UUID senderId = sender.getUniqueId();
+        String senderName = sender.getName();
+        Component originalMessage = event.message();
+        String rawText = plain.serialize(originalMessage);
+
+        if (rawText.isBlank()) return;
+
+        String mode = plugin.getConfig().getString("chat.mode", "external");
+
+        Map<UUID, String> languages = new HashMap<>();
+
+        for (var audience : event.viewers()) {
+            if (audience instanceof Player viewer) {
+                languages.put(
+                        viewer.getUniqueId(),
+                        normalizeLanguage(database.getPlayerLanguage(viewer.getUniqueId()))
+                );
+            }
+        }
+
+        if ("internal".equalsIgnoreCase(mode)) {
+            event.setCancelled(true);
+
+            String layout = plugin.getConfig().getString("chat.layout", DEFAULT_LAYOUT);
+
+            for (Map.Entry<UUID, String> entry : languages.entrySet()) {
+                UUID viewerId = entry.getKey();
+                String targetLanguage = entry.getValue();
+
+                translateCached(rawText, targetLanguage, senderId, senderName, true)
+                        .whenComplete((translated, error) -> {
+                            if (!plugin.isEnabled()) return;
+
+                            String result = error != null || translated == null
+                                    ? rawText : translated;
+
+                            Bukkit.getScheduler().runTask(plugin, () -> {
+                                Player viewer = Bukkit.getPlayer(viewerId);
+                                if (viewer != null && viewer.isOnline()) {
+                                    sendInternal(viewer, senderId, senderName, layout, result);
+                                }
+                            });
+                        });
+            }
+            return;
+        }
+
+        ChatRenderer previousRenderer = event.renderer();
+
+        Map<String, CompletableFuture<String>> pending = new HashMap<>();
+
+        for (String language : new java.util.HashSet<>(languages.values())) {
+            pending.put(
+                    language,
+                    translateCached(rawText, language, senderId, senderName, false)
+            );
+        }
+
+        try {
+            CompletableFuture.allOf(
+                    pending.values().toArray(new CompletableFuture[0])
+            ).orTimeout(4, java.util.concurrent.TimeUnit.SECONDS).join();
+        } catch (Exception error) {
+            plugin.getLogger().warning(
+                    "[MultiPlanet] Chat translation timed out: "
+                            + error.getMessage()
+            );
+        }
+
+        Map<String, String> translations = new HashMap<>();
+
+        pending.forEach((language, future) -> {
+            try {
+                String translated = future.getNow(rawText);
+
+                translations.put(
+                        language,
+                        translated == null || translated.isBlank()
+                                ? rawText : translated
+                );
+            } catch (Exception error) {
+                translations.put(language, rawText);
+                plugin.getLogger().warning(
+                        "[MultiPlanet] Translation failed for " + language
+                                + ": " + error.getMessage()
+                );
+            }
+        });
+
+        event.renderer((source, displayName, message, viewer) -> {
+            if (!(viewer instanceof Player playerViewer)) {
+                return previousRenderer.render(source, displayName, message, viewer);
+            }
+
+            String language = languages.get(playerViewer.getUniqueId());
+
+            if (language == null) {
+                return previousRenderer.render(source, displayName, message, viewer);
+            }
+
+            String translated = translations.get(language);
+
+            if (translated == null || translated.isBlank()
+                    || translated.equals(rawText)) {
+                return previousRenderer.render(source, displayName, message, viewer);
+            }
+
+            return replaceMessage(
+                    previousRenderer,
+                    source,
+                    displayName,
+                    message,
+                    translated,
+                    viewer
+            );
+        });
     }
 }

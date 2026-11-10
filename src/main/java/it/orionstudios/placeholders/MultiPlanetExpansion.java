@@ -1,203 +1,484 @@
+
 package it.orionstudios.placeholders;
 
 import it.orionstudios.MultiPlanet;
+import it.orionstudios.hooks.tab.TabTranslator;
 import it.orionstudios.database.DatabaseManager;
-import it.orionstudios.translations.TranslationManager;
+import it.orionstudios.utils.ColorFormatter;
+import it.orionstudios.utils.NormalizeText;
+import me.clip.placeholderapi.PlaceholderAPI;
 import me.clip.placeholderapi.expansion.PlaceholderExpansion;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class MultiPlanetExpansion extends PlaceholderExpansion {
 
     private final MultiPlanet plugin;
-    private final TranslationManager translationManager;
     private final DatabaseManager database;
+    private final NormalizeText normalize = new NormalizeText();
+    private final TabTranslator tabTranslator;
 
-    public MultiPlanetExpansion(MultiPlanet plugin, TranslationManager translationManager, DatabaseManager dbManager) {
+    private static final int MAX_CACHE_ENTRIES = 10_000;
+
+    private final Map<String, String> translationCache =
+            Collections.synchronizedMap(
+                    new LinkedHashMap<>(256, 0.75f, true) {
+                        @Override
+                        protected boolean removeEldestEntry(
+                                Map.Entry<String, String> eldest) {
+                            return size() > MAX_CACHE_ENTRIES;
+                        }
+                    });
+
+    private final Set<String> pendingTranslations =
+            ConcurrentHashMap.newKeySet();
+
+    private static final char FORMAT_TOKEN = '\uE002';
+    private static final char PERCENT_MASK = '\uE000';
+    private static final char PH_TOKEN = '\uE001';
+    private static final char SMALLCAPS_START = '\uE002';
+    private static final char SMALLCAPS_END = '\uE003';
+
+    private static final Pattern PLACEHOLDER_PAT =
+            Pattern.compile("%[^%\\s]+%");
+
+    private static final Pattern LEGACY_CODES = Pattern.compile(
+            "(?i)&#[0-9a-f]{6}|&[0-9a-fk-or]"
+                    + "|§x(?:§[0-9a-f]){6}|§[0-9a-fk-or]"
+    );
+
+    private record ColorStop(int position, String code) {}
+
+    private record TranslationInput(
+            String text,
+            List<String> placeholders,
+            List<ColorStop> colors,
+            List<String> styles,
+            int sourceVisibleLength
+    ) {}
+
+    public MultiPlanetExpansion(MultiPlanet plugin, DatabaseManager dbManager) {
         this.plugin = plugin;
-        this.translationManager = translationManager;
         this.database = dbManager;
+        this.tabTranslator = new TabTranslator(plugin, dbManager);
     }
 
     @Override
-    public @NotNull String getIdentifier() { return "multiplanet"; }
+    public @NotNull String getIdentifier() {
+        return "multiplanet";
+    }
+
     @Override
-    public @NotNull String getAuthor() { return "MultiPlanet"; }
+    public @NotNull String getAuthor() {
+        return "MultiPlanet";
+    }
+
     @Override
-    public @NotNull String getVersion() { return "1.1.0"; }
+    public @NotNull String getVersion() {
+        return "0.2.6";
+    }
+
     @Override
-    public boolean persist() { return true; }
+    public boolean persist() {
+        return true;
+    }
+
+    public void clearCache() {
+        translationCache.clear();
+        pendingTranslations.clear();
+    }
 
     @Override
     public String onPlaceholderRequest(Player player, @NotNull String params) {
-        if (player == null) return "";
+        if (player == null) return null;
+        if (params.startsWith("tabtranslate_")) {
+            String rawTab = params.substring("tabtranslate_".length()).replace(PERCENT_MASK, '%');
+            return tabTranslator.translateLine(rawTab, player.getUniqueId());
+        }
+        if (!params.startsWith("translate_")) return null;
 
-        // 1. Messaggi tradotti: %multiplanet_msg_ID%
-        if (params.startsWith("msg_")) {
-            String id = params.replace("msg_", "");
-            String targetLang = database.getPlayerLanguage(player.getUniqueId());
-            return translationManager.getTranslatedMessage(id, targetLang);
+
+        String raw = params.substring("translate_".length())
+                .replace(PERCENT_MASK, '%');
+
+        String lang = database.getPlayerLanguage(player.getUniqueId());
+
+        if (lang == null || lang.equalsIgnoreCase("auto")
+                || lang.equalsIgnoreCase("en")) {
+            return applyAndColorize(player, raw);
         }
 
-        if (params.startsWith("translate_")) {
-            String rawText = params.substring("translate_".length());
-            String targetLang = database.getPlayerLanguage(player.getUniqueId());
-            boolean wasSmallCaps = isSmallCaps(rawText);
-            String normalized = normalizeSmallCaps(rawText);
+        String bypassRevision = plugin.getConfig().getStringList("bypass_words").stream()
+                .filter(word -> word != null && !word.isBlank())
+                .map(word -> word.toLowerCase(java.util.Locale.ROOT).trim())
+                .distinct().sorted().toList().toString();
+        String cacheKey = lang + "|" + bypassRevision + "|" + raw;
+        String cached = translationCache.get(cacheKey);
 
-            // 1. Estraiamo i colori dal testo normalizzato completo
-            List<ColorAnchor> anchors = extractColorAnchors(normalized);
+        if (cached != null) {
+            return applyAndColorize(player, cached);
+        }
 
-            // 2. Rimuoviamo i codici colore per la traduzione
-            String cleanText = normalized.replaceAll("(&#[a-fA-F0-9]{6}|&[0-9a-fk-orx])", "");
+        String fallback = MultiPlanet.colorize(raw);
 
-            // 3. Dividiamo il testo e traduciamo SOLO le parti non-placeholder
-            // Usiamo il lookahead/lookbehind per mantenere i delimitatori ___ nello split
-            String[] tokens = cleanText.split("(?<=___)|(?=___)");
-            StringBuilder finalTextBuilder = new StringBuilder();
-            boolean inPlaceholder = false;
+        if (!pendingTranslations.add(cacheKey)) {
+            return applyAndColorize(player, fallback);
+        }
 
-            for (String token : tokens) {
-                if (token.equals("___")) {
-                    inPlaceholder = !inPlaceholder;
-                    finalTextBuilder.append("%"); // Lo trasformiamo già nel % finale per PAPI
-                    continue;
-                }
+        try {
+            TranslationInput input = prepareInput(raw);
 
-                if (inPlaceholder) {
-                    // È un placeholder! Lo teniamo esattamente com'è, senza tradurlo
-                    finalTextBuilder.append(token);
-                } else {
-                    // È testo normale! Lo mandiamo al traduttore asincrono
-                    if (!token.trim().isEmpty()) {
-                        java.util.concurrent.CompletableFuture<String> future =
-                                plugin.getTranslationEngine().translate("auto", targetLang, token);
+            if (input.text().isBlank()
+                    || !input.text().matches("(?s).*\\p{L}.*")) {
+                translationCache.put(cacheKey, fallback);
+                pendingTranslations.remove(cacheKey);
+                return applyAndColorize(player, fallback);
+            }
 
-                        if (!future.isDone()) {
-                            // Se il motore non ha ancora la traduzione in cache, per ora usiamo il testo originale
-                            finalTextBuilder.append(token);
-                        } else {
-                            finalTextBuilder.append(future.join());
+            plugin.getTranslationEngine()
+                    .translate("auto", lang, input.text())
+                    .thenAccept(translated -> {
+                        try {
+                            if (translated == null || translated.isBlank()) {
+                                translationCache.put(cacheKey, fallback);
+                                return;
+                            }
+
+                            String restored = restoreInput(
+                                    translated.trim(), input);
+
+                            translationCache.put(cacheKey, restored);
+                        } catch (Exception ex) {
+                            plugin.logDebug(
+                                    "MultiPlanet hologram translation restore failed: "
+                                            + ex.getMessage(), "ERROR");
+                            translationCache.put(cacheKey, fallback);
+                        } finally {
+                            pendingTranslations.remove(cacheKey);
                         }
-                    } else {
-                        finalTextBuilder.append(token); // Mantiene spazi vuoti o punteggiatura tra i placeholder
+                    })
+                    .exceptionally(ex -> {
+                        pendingTranslations.remove(cacheKey);
+                        plugin.logDebug("MultiPlanet translation failed: " + ex.getMessage(), "ERROR");
+                        return null;
+                    });
+
+            return applyAndColorize(player, fallback);
+
+        } catch (Exception ex) {
+            pendingTranslations.remove(cacheKey);
+            return applyAndColorize(player, fallback);
+        }
+    }
+
+    private TranslationInput prepareInput(String raw) {
+        List<String> placeholders = new ArrayList<>();
+        List<ColorStop> colors = new ArrayList<>();
+        List<String> styles = new ArrayList<>();
+
+        Matcher codes = LEGACY_CODES.matcher(raw);
+
+        int sourcePosition = 0;
+        int last = 0;
+
+        while (codes.find()) {
+            String prefix = raw.substring(last, codes.start());
+            sourcePosition += countVisible(ColorFormatter.strip(prefix));
+
+            String code = codes.group();
+
+            if (code.regionMatches(true, 0, "&#", 0, 2)
+                    || code.regionMatches(true, 0, "§x", 0, 2)) {
+                colors.add(new ColorStop(sourcePosition, code));
+            } else {
+                char c = Character.toLowerCase(code.charAt(1));
+
+                if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+                    colors.add(new ColorStop(sourcePosition, code));
+                } else if (c >= 'k' && c <= 'o' && !styles.contains(code)) {
+                    styles.add(code);
+                }
+            }
+
+            last = codes.end();
+        }
+
+        sourcePosition += countVisible(
+                ColorFormatter.strip(raw.substring(last))
+        );
+
+        String plain = ColorFormatter.strip(raw);
+        Matcher matcher = PLACEHOLDER_PAT.matcher(plain);
+        StringBuilder protectedText = new StringBuilder();
+
+        last = 0;
+
+        while (matcher.find()) {
+            protectedText.append(plain, last, matcher.start());
+
+            int index = placeholders.size();
+            placeholders.add(matcher.group());
+
+            protectedText.append(PH_TOKEN)
+                    .append(index)
+                    .append(PH_TOKEN);
+
+            last = matcher.end();
+        }
+
+        protectedText.append(plain.substring(last));
+
+        String prepared = markAndNormalizeSmallCaps(
+                protectedText.toString()
+        );
+
+        return new TranslationInput(
+                prepared,
+                placeholders,
+                colors,
+                styles,
+                sourcePosition
+        );
+    }
+
+    private void addDistinctColor(List<String> colors, String code) {
+        if (colors.isEmpty()
+                || !colors.get(colors.size() - 1).equalsIgnoreCase(code)) {
+            colors.add(code);
+        }
+    }
+
+    private void appendTextSegment(
+            String segment,
+            StringBuilder output,
+            List<String> placeholders,
+            List<Boolean> smallCapsSegments) {
+
+        if (segment.isEmpty()) {
+            return;
+        }
+
+        String plain = ColorFormatter.strip(segment);
+        boolean smallCaps = normalize.isSmallCaps(plain);
+        String prepared = smallCaps
+                ? normalize.normalizeSmallCaps(plain)
+                : plain;
+
+        output.append(prepared);
+        smallCapsSegments.add(smallCaps);
+    }
+
+    private String markAndNormalizeSmallCaps(String input) {
+        StringBuilder result = new StringBuilder();
+        boolean inSmallCaps = false;
+
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+
+            boolean smallCaps = normalize.isSmallCaps(
+                    String.valueOf(c)
+            );
+
+            if (smallCaps) {
+                if (!inSmallCaps) {
+                    result.append(SMALLCAPS_START);
+                    inSmallCaps = true;
+                }
+
+                result.append(normalize.normalizeSmallCaps(
+                        String.valueOf(c)
+                ));
+                continue;
+            }
+            if (inSmallCaps
+                    && (Character.isLetter(c) || c == PH_TOKEN)) {
+                result.append(SMALLCAPS_END);
+                inSmallCaps = false;
+            }
+
+            result.append(c);
+        }
+
+        if (inSmallCaps) {
+            result.append(SMALLCAPS_END);
+        }
+
+        return result.toString();
+    }
+
+    private String restoreSmallCaps(String input) {
+        StringBuilder result = new StringBuilder();
+        int cursor = 0;
+
+        while (true) {
+            int start = input.indexOf(SMALLCAPS_START, cursor);
+
+            if (start < 0) {
+                result.append(input.substring(cursor));
+                break;
+            }
+
+            int end = input.indexOf(SMALLCAPS_END, start + 1);
+
+            if (end < 0) {
+                result.append(input, cursor, start);
+                result.append(input.substring(start + 1));
+                break;
+            }
+
+            result.append(input, cursor, start);
+
+            String segment = input.substring(start + 1, end);
+            result.append(normalize.convertToSmallCaps(segment));
+
+            cursor = end + 1;
+        }
+
+        return result.toString();
+    }
+
+    private String restoreInput(
+            String translated,
+            TranslationInput input
+    ) {
+        String result = restoreSmallCaps(translated);
+
+        for (int i = 0; i < input.placeholders().size(); i++) {
+            String token = "" + PH_TOKEN + i + PH_TOKEN;
+
+            result = result.replace(
+                    token,
+                    input.placeholders().get(i)
+            );
+        }
+
+        return rebuildColors(
+                result,
+                input.colors(),
+                input.styles(),
+                input.sourceVisibleLength()
+        ).trim();
+    }
+    private String rebuildColors(
+            String text,
+            List<ColorStop> colors,
+            List<String> styles,
+            int sourceVisibleLength
+    ) {
+        if (colors.isEmpty() && styles.isEmpty()) {
+            return text;
+        }
+
+        int totalVisible = countVisible(text);
+        List<ColorStop> mappedColors = new ArrayList<>();
+
+        for (ColorStop stop : colors) {
+            int targetPosition;
+
+            if (sourceVisibleLength <= 0 || totalVisible <= 0) {
+                targetPosition = 0;
+            } else {
+                targetPosition = (int) Math.round(
+                        (double) stop.position()
+                                * totalVisible
+                                / sourceVisibleLength
+                );
+            }
+
+            targetPosition = Math.clamp(targetPosition,
+                    0, Math.max(0, totalVisible - 1));
+
+            mappedColors.add(
+                    new ColorStop(targetPosition, stop.code())
+            );
+        }
+
+        mappedColors.sort(
+                java.util.Comparator.comparingInt(ColorStop::position)
+        );
+
+        StringBuilder result = new StringBuilder();
+        Matcher placeholders = PLACEHOLDER_PAT.matcher(text);
+
+        int colorIndex = 0;
+        int visiblePosition = 0;
+        int currentColorPosition = -1;
+        int cursor = 0;
+
+        for (String style : styles) {
+            result.append(style);
+        }
+
+        while (cursor < text.length()) {
+            placeholders.region(cursor, text.length());
+
+            if (placeholders.lookingAt()) {
+                String placeholder = placeholders.group();
+                result.append(placeholder);
+
+                visiblePosition += countVisible(placeholder);
+                cursor = placeholders.end();
+                continue;
+            }
+
+            char c = text.charAt(cursor);
+
+            while (colorIndex < mappedColors.size()
+                    && mappedColors.get(colorIndex).position()
+                    <= visiblePosition) {
+
+                ColorStop stop = mappedColors.get(colorIndex);
+
+                if (stop.position() != currentColorPosition
+                        || colorIndex == 0) {
+                    result.append(stop.code());
+
+                    for (String style : styles) {
+                        result.append(style);
                     }
+
+                    currentColorPosition = stop.position();
                 }
+
+                colorIndex++;
             }
 
-            String readyForPapi = finalTextBuilder.toString();
+            result.append(c);
 
-            // 4. Applichiamo SmallCaps se necessario
-            if (wasSmallCaps) {
-                readyForPapi = convertToSmallCaps(readyForPapi);
+            if (!Character.isWhitespace(c)) {
+                visiblePosition++;
             }
 
-            // 5. Riapplichiamo i colori e formattiamo con PAPI
-            String coloredResult = reapplyColors(readyForPapi, anchors);
-            return MultiPlanet.colorize(me.clip.placeholderapi.PlaceholderAPI.setPlaceholders(player, coloredResult));
+            cursor++;
         }
 
-        // 2. Lingua di chi guarda (il player del placeholder): %multiplanet_viewer_language%
-        if (params.equals("viewer_language")) {
-            return database.getPlayerLanguage(player.getUniqueId()).toUpperCase();
-        }
-
-        // 3. Lingua di chi invia: %multiplanet_sender_language%
-        // Nota: Questo funziona bene se usato in contesti dove PAPI sa chi è il sender (es. Chat)
-        if (params.equals("sender_language")) {
-            return database.getPlayerLanguage(player.getUniqueId()).toUpperCase();
-        }
-
-        // 4. Lingua più usata nel server: %multiplanet_most_used_language%
-        if (params.equals("most_used_language")) {
-            return database.getMostUsedLanguage().toUpperCase();
-        }
-
-        // 5. Percentuali o conteggi per lingua: %multiplanet_language_it% etc.
-        if (params.equals("language_it")) {
-            return String.valueOf(database.getLanguageCount("it"));
-        }
-        if (params.equals("language_en")) {
-            return String.valueOf(database.getLanguageCount("en"));
-        }
-        if (params.equals("language_es")) {
-            return String.valueOf(database.getLanguageCount("es"));
-        }
-
-        return null;
+        return result.toString();
     }
 
-    private static class ColorAnchor {
-        String code;
-        double positionPercent;
-        ColorAnchor(String code, double pos) { this.code = code; this.positionPercent = pos; }
-    }
-
-    private List<ColorAnchor> extractColorAnchors(String text) {
-        List<ColorAnchor> anchors = new ArrayList<>();
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(&#[a-fA-F0-9]{6}|&[0-9a-fk-orx])").matcher(text);
-        int totalLen = text.replaceAll("(&#[a-fA-F0-9]{6}|&[0-9a-fk-orx])", "").length();
-        int currentOffset = 0;
-
-        while (m.find()) {
-            double pos = totalLen > 0 ? (double) currentOffset / totalLen : 0;
-            anchors.add(new ColorAnchor(m.group(), pos));
-        }
-        return anchors;
-    }
-
-    private String reapplyColors(String text, List<ColorAnchor> anchors) {
-        if (anchors.isEmpty()) return text;
-        StringBuilder sb = new StringBuilder();
-        int textLen = text.length();
-
-        for (int i = 0; i < textLen; i++) {
-            double currentPos = (double) i / textLen;
-            // Troviamo il colore più vicino a questa posizione
-            for (ColorAnchor anchor : anchors) {
-                if (Math.abs(anchor.positionPercent - currentPos) < (1.0 / textLen)) {
-                    sb.append(anchor.code);
-                }
-            }
-            sb.append(text.charAt(i));
-        }
-        return sb.toString();
-    }
-
-    private boolean isSmallCaps(String input) {
-        // Se contiene almeno 3 caratteri small caps, assumiamo che lo sia
+    private int countVisible(String text) {
         int count = 0;
-        String smallCaps = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ";
-        for (char c : input.toCharArray()) {
-            if (smallCaps.indexOf(c) != -1) count++;
+
+        for (int i = 0; i < text.length(); i++) {
+            if (!Character.isWhitespace(text.charAt(i))) {
+                count++;
+            }
         }
-        return count > 3;
+
+        return count;
     }
 
-    private String convertToSmallCaps(String input) {
-        String normal    = "abcdefghijklmnopqrstuvwxyz";
-        String smallCaps = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ";
-        StringBuilder sb = new StringBuilder();
-        for (char c : input.toLowerCase().toCharArray()) {
-            int index = normal.indexOf(c);
-            if (index != -1) sb.append(smallCaps.charAt(index));
-            else sb.append(c);
-        }
-        return sb.toString();
-    }
-
-    private String normalizeSmallCaps(String input) {
-        String smallCaps = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ";
-        String normal    = "abcdefghijklmnopqrstuvwxyz";
-        StringBuilder sb = new StringBuilder();
-        for (char c : input.toCharArray()) {
-            int index = smallCaps.indexOf(c);
-            if (index != -1) sb.append(normal.charAt(index));
-            else sb.append(c);
-        }
-        return sb.toString();
+    private String applyAndColorize(Player player, String text) {
+        return MultiPlanet.colorize(
+                PlaceholderAPI.setPlaceholders(player, text));
     }
 }

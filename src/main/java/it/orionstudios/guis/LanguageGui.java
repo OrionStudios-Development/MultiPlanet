@@ -3,27 +3,27 @@ package it.orionstudios.guis;
 import it.orionstudios.MultiPlanet;
 import it.orionstudios.database.DatabaseManager;
 import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
 import org.bukkit.Material;
 import org.bukkit.Sound;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
-import org.bukkit.event.*;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
-import org.bukkit.inventory.*;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.SkullMeta;
-import java.util.UUID;
+
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 public class LanguageGui implements Listener {
 
     private final MultiPlanet plugin;
     private final DatabaseManager database;
-
-    // Texture delle teste
-    private final String IT_HEAD = "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvODVjZTg5MjIzZmE0MmZlMDZhZDY1ZDhkNDRjYTQxMmFlODk5YzgzMTMwOWQ2ODkyNGRmZTBkMTQyZmRiZWVhNCJ9fX0=";
-    private final String EN_HEAD = "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvODgzMWM3M2Y1NDY4ZTg4OGMzMDE5ZTI4NDdlNDQyZGZhYTg4ODk4ZDUwY2NmMDFmZDJmOTE0YWY1NDRkNTM2OCJ9fX0=";
-    private final String ES_HEAD = "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvMzJiZDQ1MjE5ODMzMDllMGFkNzZjMWVlMjk4NzQyODc5NTdlYzNkOTZmOGQ4ODkzMjRkYThjODg3ZTQ4NWVhOCJ9fX0=";
 
     public LanguageGui(MultiPlanet plugin, DatabaseManager dbManager) {
         this.plugin = plugin;
@@ -31,64 +31,76 @@ public class LanguageGui implements Listener {
     }
 
     public void open(Player p) {
-        String title = plugin.getMessage("language.gui-title");
-        Inventory inv = Bukkit.createInventory(null, 54, title);
-        ItemStack filler = createItem(Material.GRAY_STAINED_GLASS_PANE, " ");
-        ItemStack border = createItem(Material.CYAN_STAINED_GLASS_PANE, " ");
+        ConfigurationSection config = plugin.getConfig().getConfigurationSection("guis.language");
+        if (config == null) return;
 
-        for (int i = 0; i < 54; i++) inv.setItem(i, filler);
-        int[] cyanSlots = {0, 1, 7, 8, 9, 17, 18, 26, 27, 35, 36, 44, 45, 46, 52, 53};
-        for (int i : cyanSlots) inv.setItem(i, border);
-        inv.setItem(4, createInfoItem(Material.NETHER_STAR, "&#3498db&lMULTIPLANET NETWORK",
-                "&7Welcome to our translation system.",
-                "&7Select your language to customize",
-                "&7your global experience.",
-                "",
-                "&fStatus: &a&lACTIVE"));
+        String title = MultiPlanet.colorize(config.getString("title", "&8Select your Language"));
+        int rows = config.getInt("rows", 6) * 9;
+        Inventory inv = Bukkit.createInventory(null, rows, title);
 
-        inv.setItem(20, createInfoItem(Material.BOOK, "&e&lWHAT IS THIS?",
-                "&7This plugin translates all",
-                "&7server messages and chat",
-                "&7directly into your preferred language.",
-                "",
-                "&6• &fReal-time translations"));
+        ConfigurationSection customItems = config.getConfigurationSection("custom-items");
+        if (customItems != null) {
+            for (String key : customItems.getKeys(false)) {
+                ConfigurationSection itemSec = customItems.getConfigurationSection(key);
+                if (itemSec == null) continue;
 
-        inv.setItem(24, createInfoItem(Material.PAPER, "&a&lHOW TO USE",
-                "&7Click on one of the flags below.",
-                "&7The system will instantly update",
-                "&7your profile and save it online.",
-                "",
-                "&2• &fNo restart required"));
-        inv.setItem(39, langItem("&#2ecc71&l» &a&lITALIANO &2&l«", "it", IT_HEAD,
-                "&7Scegliendo questa lingua otterrai",
-                "&7la traduzione completa di ogni",
-                "&7messaggio di sistema in &fItaliano&7.",
-                "",
-                "&2&nClicca per confermare"));
+                Material mat = Material.matchMaterial(itemSec.getString("material", "AIR"));
+                if (mat == null || mat == Material.AIR) continue;
 
-        inv.setItem(40, langItem("&#3498db&l» &3&lENGLISH &#3498db&l«", "en", EN_HEAD,
-                "&7By selecting this language, you",
-                "&7will receive all system messages",
-                "&7translated into &fEnglish&7.",
-                "",
-                "&3&nClick to confirm"));
+                String name = MultiPlanet.colorize(itemSec.getString("name", " "));
+                List<String> loreLines = itemSec.getStringList("lore");
+                ItemStack item = createInfoItem(mat, name, loreLines);
 
-        inv.setItem(41, langItem("&#f1c40f&l» &6&lESPAÑOL &e&l«", "es", ES_HEAD,
-                "&7Al seleccionar este idioma, recibirás",
-                "&7todos los mensajes del sistema",
-                "&7traducidos al &fEspañol&7.",
-                "",
-                "&6&nHaz clic para confirmar"));
+                List<Integer> slots = itemSec.getIntegerList("slots");
+                for (int slot : slots) {
+                    if (slot >= 0 && slot < rows) inv.setItem(slot, item);
+                }
+            }
+        }
+
+        ConfigurationSection sysItems = config.getConfigurationSection("system-items");
+        if (sysItems != null) {
+            for (String key : List.of("star-info", "what-is-this", "how-to-use")) {
+                ConfigurationSection itemSec = sysItems.getConfigurationSection(key);
+                if (itemSec == null) continue;
+
+                int slot = itemSec.getInt("slot", -1);
+                Material mat = Material.matchMaterial(itemSec.getString("material", "STONE"));
+                String name = MultiPlanet.colorize(itemSec.getString("name", ""));
+                List<String> lore = itemSec.getStringList("lore");
+
+                if (slot >= 0 && slot < rows) {
+                    inv.setItem(slot, createInfoItem(mat, name, lore));
+                }
+            }
+
+            setupLangHead(inv, sysItems.getConfigurationSection("lang-it"), "it", rows);
+            setupLangHead(inv, sysItems.getConfigurationSection("lang-en"), "en", rows);
+            setupLangHead(inv, sysItems.getConfigurationSection("lang-es"), "es", rows);
+        }
 
         p.openInventory(inv);
         p.playSound(p.getLocation(), Sound.BLOCK_CHEST_OPEN, 1f, 1.2f);
     }
 
-    private ItemStack langItem(String name, String code, String texture, String... loreLines) {
+    private void setupLangHead(Inventory inv, ConfigurationSection sec, String code, int maxSlots) {
+        if (sec == null) return;
+        int slot = sec.getInt("slot", -1);
+        if (slot < 0 || slot >= maxSlots) return;
+
+        String name = MultiPlanet.colorize(sec.getString("name", code.toUpperCase()));
+        String texture = sec.getString("texture", "");
+        List<String> loreLines = sec.getStringList("lore");
+
+        inv.setItem(slot, langItem(name, code, texture, loreLines));
+    }
+
+    private ItemStack langItem(String name, String code, String texture, List<String> loreLines) {
         ItemStack item = new ItemStack(Material.PLAYER_HEAD);
         SkullMeta meta = (SkullMeta) item.getItemMeta();
+        if (meta == null) return item;
 
-        meta.setDisplayName(MultiPlanet.colorize(name));
+        meta.setDisplayName(name);
         List<String> lore = new ArrayList<>();
         lore.add("");
         for (String line : loreLines) lore.add(MultiPlanet.colorize(line));
@@ -96,71 +108,65 @@ public class LanguageGui implements Listener {
         lore.add("§8Value: §7" + code.toUpperCase());
         meta.setLore(lore);
 
-        com.destroystokyo.paper.profile.PlayerProfile profile = Bukkit.createProfile(UUID.randomUUID(), "");
-        profile.setProperty(new com.destroystokyo.paper.profile.ProfileProperty("textures", texture));
-        meta.setPlayerProfile(profile);
+        if (!texture.isEmpty()) {
+            com.destroystokyo.paper.profile.PlayerProfile profile = Bukkit.createProfile(UUID.randomUUID(), "");
+            profile.setProperty(new com.destroystokyo.paper.profile.ProfileProperty("textures", texture));
+            meta.setPlayerProfile(profile);
+        }
 
         item.setItemMeta(meta);
         return item;
     }
 
-    private ItemStack createInfoItem(Material mat, String name, String... loreLines) {
+    private ItemStack createInfoItem(Material mat, String name, List<String> loreLines) {
         ItemStack item = new ItemStack(mat);
         ItemMeta meta = item.getItemMeta();
-        meta.setDisplayName(MultiPlanet.colorize(name));
-        List<String> lore = new ArrayList<>();
-        lore.add("");
-        for (String line : loreLines) lore.add(MultiPlanet.colorize(line));
-        lore.add("");
-        meta.setLore(lore);
-        item.setItemMeta(meta);
-        return item;
-    }
+        if (meta == null) return item;
 
-    private ItemStack createItem(Material mat, String name) {
-        ItemStack item = new ItemStack(mat);
-        ItemMeta meta = item.getItemMeta();
         meta.setDisplayName(name);
+        if (loreLines != null && !loreLines.isEmpty()) {
+            List<String> lore = new ArrayList<>();
+            for (String line : loreLines) lore.add(MultiPlanet.colorize(line));
+            meta.setLore(lore);
+        }
         item.setItemMeta(meta);
         return item;
     }
 
     @EventHandler
     public void click(InventoryClickEvent e) {
-        if (!e.getView().getTitle().equals(plugin.getMessage("language.gui-title"))) return;
+        ConfigurationSection config = plugin.getConfig().getConfigurationSection("guis.language");
+        if (config == null) return;
+        String title = MultiPlanet.colorize(config.getString("title", ""));
+        if (!e.getView().getTitle().equals(title)) return;
         e.setCancelled(true);
 
         ItemStack clicked = e.getCurrentItem();
         if (clicked == null || clicked.getType() != Material.PLAYER_HEAD) return;
 
-        Player p = (Player) e.getWhoClicked();
-        String displayName = clicked.getItemMeta().getDisplayName();
+        ItemMeta meta = clicked.getItemMeta();
+        if (meta == null || !meta.hasLore()) return;
 
-        String langCode = "en";
-        String cleanName = "English";
+        List<String> lore = meta.getLore();
+        if (lore == null || lore.isEmpty()) return;
 
-        if (displayName.contains("ITALIANO")) {
-            langCode = "it";
-            cleanName = "Italiano";
-        } else if (displayName.contains("ESPAÑOL")) {
-            langCode = "es";
-            cleanName = "Español";
+        String valueLine = null;
+        for (String line : lore) {
+            if (line.contains("Value: ")) {
+                valueLine = line;
+                break;
+            }
         }
-        database.updatePlayerLanguage(p.getUniqueId(), langCode);
-        p.closeInventory();
-        p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.5f);
+        if (valueLine == null) return;
 
-        String prefix = plugin.getMessage("general.prefix");
-        String rawMsg = plugin.getMessage("language.updated");
-        String msgWithPlaceholder = rawMsg.replace("%language%", cleanName);
-        plugin.getTranslationEngine().translate("en", langCode, msgWithPlaceholder)
-                .thenAccept(translatedMsg -> {
-                    Bukkit.getScheduler().runTask(plugin, () -> {
-                        p.sendMessage("");
-                        p.sendMessage(prefix + MultiPlanet.colorize(translatedMsg));
-                        p.sendMessage("");
-                    });
-                });
-        plugin.getAnalyticsManager().logJoin(p.getName(), langCode, false);
+        String[] parts = valueLine.split("Value: ");
+        if (parts.length < 2) return;
+
+        String langCode = ChatColor.stripColor(parts[1]).trim().toLowerCase();
+        if (langCode.isEmpty()) return;
+
+        Player p = (Player) e.getWhoClicked();
+        p.closeInventory();
+        new ConfirmGui(plugin, langCode).open(p);
     }
 }
