@@ -38,7 +38,7 @@ MultiPlanet is designed to preserve the original appearance and functionality of
 
 | Component | Supported |
 |---|---|
-| Minecraft Java Edition | 1.20.x – 1.21.x |
+| Minecraft Java Edition | 1.20.x – 1.21.x - 26.x|
 | Bukkit | ✅ |
 | Spigot | ✅ |
 | Paper | ✅ |
