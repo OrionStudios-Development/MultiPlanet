@@ -22,13 +22,6 @@ Whether you run a small Minecraft server or a large network, MultiPlanet helps c
 - Action bar and other server messages.
 - Compatibility with popular chat managers.
 
-### 🛠️ Smart Translation System
-- Multiple translation providers.
-- Asynchronous translation processing.
-- Intelligent translation caching to reduce repeated requests and API usage.
-- Custom translation provider support.
-- Configurable bypass words to prevent specific terms from being translated.
-
 ### Formatting Preservation
 MultiPlanet is designed to preserve the original appearance and functionality of translated content:
 
