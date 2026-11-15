@@ -74,9 +74,20 @@ public class LanguageGui implements Listener {
                 }
             }
 
-            setupLangHead(inv, sysItems.getConfigurationSection("lang-it"), "it", rows);
-            setupLangHead(inv, sysItems.getConfigurationSection("lang-en"), "en", rows);
-            setupLangHead(inv, sysItems.getConfigurationSection("lang-es"), "es", rows);
+            if (plugin.getExtensionManager() != null) {
+                int fallbackSlot = 0;
+                for (var language : plugin.getExtensionManager().getRegisteredLanguages()) {
+                    ConfigurationSection languageSection = sysItems.getConfigurationSection("lang-" + language.code());
+                    if (languageSection != null) {
+                        setupLangHead(inv, languageSection, language.code(), rows);
+                    } else if (!List.of("it", "en", "es").contains(language.code())) {
+                        while (fallbackSlot < rows && inv.getItem(fallbackSlot) != null) fallbackSlot++;
+                        if (fallbackSlot < rows) {
+                            inv.setItem(fallbackSlot++, langItem("§e" + language.nativeName(), language.code(), "", List.of("§7" + language.displayName(), "§8Select this language")));
+                        }
+                    }
+                }
+            }
         }
 
         p.openInventory(inv);

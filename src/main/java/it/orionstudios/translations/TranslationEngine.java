@@ -21,6 +21,20 @@ public class TranslationEngine {
     private final Map<String, TranslationProvider> providers = new ConcurrentHashMap<>();
     private final Map<TranslationCache.Key, CompletableFuture<String>> inFlight = new ConcurrentHashMap<>();
     private final AtomicInteger messageCounter = new AtomicInteger();
+    private final AtomicInteger workerCounter = new AtomicInteger();
+    private final ExecutorService translationExecutor =
+            Executors.newFixedThreadPool(
+                    Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors())),
+                    runnable -> {
+                        Thread thread = new Thread(
+                                runnable,
+                                "MultiPlanet-Translation-" + workerCounter.incrementAndGet()
+                        );
+
+                        thread.setDaemon(true);
+                        return thread;
+                    }
+            );
     private volatile Map<String, Map<String, String>> customTranslationIndex = Map.of();
     private volatile Pattern customPattern;
     private volatile boolean shutdown;
@@ -41,6 +55,7 @@ public class TranslationEngine {
 
     public CompletableFuture<String> translateWithContext(String sourceLang, String targetLang, String text, UUID playerUUID, String playerName, boolean internalMode) {
         if (text == null || text.isBlank() || shutdown || !plugin.isEnabled()) return CompletableFuture.completedFuture(text);
+        if (plugin.getExtensionManager() != null) plugin.getExtensionManager().publish(new it.orionstudios.extensions.api.events.TranslationRequestedEvent(playerUUID, sourceLang, targetLang, text));
         String src = normalizeLanguage(sourceLang, "auto");
         String tgt = normalizeLanguage(targetLang, "en");
         if (src.equals(tgt)) return CompletableFuture.completedFuture(text);
@@ -48,7 +63,11 @@ public class TranslationEngine {
         if (prepared.masked().isBlank()) return CompletableFuture.completedFuture(text);
         TranslationCache.Key key = key(src, tgt, prepared.masked());
         String hit = translationCache.getIfPresent(key);
-        if (hit != null) return CompletableFuture.completedFuture(finish(hit, prepared));
+        if (hit != null) {
+            String result = finish(hit, prepared);
+            if (plugin.getExtensionManager() != null) plugin.getExtensionManager().publish(new it.orionstudios.extensions.api.events.TranslationCompletedEvent(playerUUID, src, tgt, text, result));
+            return CompletableFuture.completedFuture(result);
+        }
         CompletableFuture<String> shared = inFlight.computeIfAbsent(key, k -> {
             CompletableFuture<String> request = translationCache.lookup(k)
                     .handle((stored, error) -> {
@@ -67,12 +86,16 @@ public class TranslationEngine {
                             }))
                     .exceptionally(error -> {
                         plugin.logDebug("Translation failed: " + error.getMessage(), "ERROR");
+                        if (plugin.getExtensionManager() != null) plugin.getExtensionManager().publish(new it.orionstudios.extensions.api.events.TranslationFailedEvent(playerUUID, src, tgt, text, String.valueOf(error.getMessage())));
                         return prepared.masked();
                     });
             request.whenComplete((result, error) -> inFlight.remove(k, request));
             return request;
         });
-        return shared.thenApply(raw -> finish(raw, prepared));
+        return shared.thenApply(raw -> finish(raw, prepared)).thenApply(result -> {
+            if (plugin.getExtensionManager() != null) plugin.getExtensionManager().publish(new it.orionstudios.extensions.api.events.TranslationCompletedEvent(playerUUID, src, tgt, text, result));
+            return result;
+        });
     }
 
     private TranslationCache.Key key(String source, String target, String text) {
@@ -222,32 +245,101 @@ public class TranslationEngine {
         return ordered;
     }
 
-    private CompletableFuture<String> tryProviders(List<TranslationProvider> ordered, int index, String source, String target, String text) {
-        if (index >= ordered.size()) return CompletableFuture.failedFuture(new IllegalStateException("All translation providers failed; inspect individual provider errors above"));
-        TranslationProvider provider = ordered.get(index);
-        CompletableFuture<String> attempt;
-        try {
-            attempt = provider.translate(source, target, text);
-            if (attempt == null) throw new IllegalStateException("Provider returned null future");
-            attempt = attempt.completeOnTimeout(null, PROVIDER_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        } catch (Exception error) {
-            plugin.logDebug("Provider " + provider.name() + " failed: " + error.getMessage(), "DEBUG");
-            return tryProviders(ordered, index + 1, source, target, text);
+    private CompletableFuture<String> tryProviders(
+            List<TranslationProvider> ordered,
+            int index,
+            String source,
+            String target,
+            String text
+    ) {
+        if (index >= ordered.size()) {
+            return CompletableFuture.failedFuture(
+                    new IllegalStateException(
+                            "All translation providers failed; inspect individual provider errors above"
+                    )
+            );
         }
+
+        TranslationProvider provider = ordered.get(index);
+
+        CompletableFuture<String> attempt = CompletableFuture
+                .supplyAsync(() -> {
+                    CompletableFuture<String> future =
+                            null;
+                    try {
+                        future = provider.translate(source, target, text);
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    }
+
+                    if (future == null) {
+                        throw new IllegalStateException(
+                                "Provider returned null future"
+                        );
+                    }
+
+                    return future;
+                }, translationExecutor)
+                .thenCompose(future -> future)
+                .completeOnTimeout(
+                        null,
+                        PROVIDER_TIMEOUT_SECONDS,
+                        TimeUnit.SECONDS
+                );
+
         return attempt.handle((result, error) -> {
-            if (error == null && result != null && !result.isBlank() && validTokens(text, result)) return CompletableFuture.completedFuture(result);
+            if (error == null
+                    && result != null
+                    && !result.isBlank()
+                    && validTokens(text, result)) {
+
+                return CompletableFuture.completedFuture(result);
+            }
+
             if (error != null) {
                 Throwable cause = error;
-                while (cause.getCause() != null && cause != cause.getCause()) cause = cause.getCause();
-                plugin.logDebug("Provider " + provider.name() + " failed (" + cause.getClass().getSimpleName() + "): " + cause.getMessage(), "ERROR");
+
+                while (cause.getCause() != null && cause != cause.getCause()) {
+                    cause = cause.getCause();
+                }
+
+                plugin.logDebug(
+                        "Provider " + provider.name()
+                                + " failed (" + cause.getClass().getSimpleName()
+                                + "): " + cause.getMessage(),
+                        "ERROR"
+                );
+
             } else if (result == null) {
-                plugin.logDebug("Provider " + provider.name() + " timed out or returned null after " + PROVIDER_TIMEOUT_SECONDS + "s", "WARN");
+                plugin.logDebug(
+                        "Provider " + provider.name()
+                                + " timed out or returned null after "
+                                + PROVIDER_TIMEOUT_SECONDS + "s",
+                        "WARN"
+                );
+
             } else if (result.isBlank()) {
-                plugin.logDebug("Provider " + provider.name() + " returned blank text", "WARN");
+                plugin.logDebug(
+                        "Provider " + provider.name() + " returned blank text",
+                        "WARN"
+                );
+
             } else {
-                plugin.logDebug("Provider " + provider.name() + " changed protected tokens; translation rejected", "WARN");
+                plugin.logDebug(
+                        "Provider " + provider.name()
+                                + " changed protected tokens; translation rejected",
+                        "WARN"
+                );
             }
-            return tryProviders(ordered, index + 1, source, target, text);
+
+            return tryProviders(
+                    ordered,
+                    index + 1,
+                    source,
+                    target,
+                    text
+            );
+
         }).thenCompose(future -> future);
     }
 
@@ -276,13 +368,34 @@ public class TranslationEngine {
 
     public void warmUp() {
         for (TranslationProvider provider : providers.values()) {
-            try {
-                provider.translate("en", "it", "hello").whenComplete((value, error) -> {
-                    if (error != null) plugin.logDebug("Warm-up " + provider.name() + ": " + error.getMessage(), "DEBUG");
-                });
-            } catch (Exception error) {
-                plugin.logDebug("Warm-up " + provider.name() + ": " + error.getMessage(), "DEBUG");
-            }
+            CompletableFuture
+                    .supplyAsync(() -> {
+                        CompletableFuture<String> future =
+                                null;
+                        try {
+                            future = provider.translate("en", "es", "hello");
+                        } catch (Exception e) {
+                            throw new RuntimeException(e);
+                        }
+
+                        if (future == null) {
+                            throw new IllegalStateException(
+                                    "Provider returned null future"
+                            );
+                        }
+
+                        return future;
+                    }, translationExecutor)
+                    .thenCompose(future -> future)
+                    .whenComplete((value, error) -> {
+                        if (error != null) {
+                            plugin.logDebug(
+                                    "Warm-up " + provider.name()
+                                            + ": " + error.getMessage(),
+                                    "DEBUG"
+                            );
+                        }
+                    });
         }
     }
 
@@ -290,6 +403,7 @@ public class TranslationEngine {
         shutdown = true;
         inFlight.clear();
         providers.clear();
+        translationExecutor.shutdownNow();
     }
 }
 

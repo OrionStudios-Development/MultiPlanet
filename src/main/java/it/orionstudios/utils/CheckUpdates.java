@@ -16,7 +16,7 @@ import java.util.logging.Level;
 public class CheckUpdates implements Listener {
 
     private final MultiPlanet plugin;
-    private final String CURRENT_VERSION = "0.2.4";
+    private final String CURRENT_VERSION = "1.0.0";
     private final String MODRINTH_SLUG = "multiplanet";
 
     private String latestAvailableVersion = null;

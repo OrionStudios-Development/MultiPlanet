@@ -19,7 +19,12 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class DatabaseManager {
-    private static final List<String> VALID_LANGUAGES = Arrays.asList("it", "en", "es");
+    private static final List<String> BUILTIN_LANGUAGES = Arrays.asList("it", "en", "es");
+    private boolean isValidLanguage(String language) {
+        if (language == null) return false;
+        String code = language.toLowerCase(Locale.ROOT);
+        return BUILTIN_LANGUAGES.contains(code) || (plugin.getExtensionManager() != null && plugin.getExtensionManager().isLanguageRegistered(code));
+    }
 
     private final MultiPlanet plugin;
     private final Map<UUID, String> langCache = new ConcurrentHashMap<>();
@@ -227,11 +232,23 @@ public class DatabaseManager {
                     lang VARCHAR(10) NOT NULL
                 )
                 """;
+        String extensionSql = """
+                CREATE TABLE IF NOT EXISTS EXTENSIONS (
+                    extension_id VARCHAR(64) NOT NULL,
+                    cache_key VARCHAR(512) NOT NULL,
+                    cache_value TEXT NOT NULL,
+                    expires_at BIGINT NOT NULL DEFAULT 0,
+                    updated_at BIGINT NOT NULL,
+                    PRIMARY KEY (extension_id, cache_key)
+                )
+                """;
 
         try (Statement statement = connection.createStatement()) {
             statement.execute(sql);
+            statement.execute(extensionSql);
+            statement.executeUpdate("DELETE FROM EXTENSIONS WHERE expires_at > 0 AND expires_at <= " + System.currentTimeMillis());
         } catch (SQLException e) {
-            plugin.getLogger().severe("Error while creating player_languages table: " + e.getMessage());
+            plugin.getLogger().severe("Error while creating database tables: " + e.getMessage());
         }
     }
 
@@ -275,7 +292,8 @@ public class DatabaseManager {
         if (uuid == null) return "en";
 
         String cached = langCache.get(uuid);
-        if (cached != null) return cached;
+        if (cached != null && isValidLanguage(cached)) return cached;
+        if (cached != null) langCache.remove(uuid);
 
         try {
             checkConnection();
@@ -283,7 +301,7 @@ public class DatabaseManager {
             if ("redis".equals(type)) {
                 try (Jedis jedis = redisPool.getResource()) {
                     String lang = jedis.get(playerLanguageKey(uuid));
-                    if (lang != null && VALID_LANGUAGES.contains(lang.toLowerCase(Locale.ROOT))) {
+                    if (lang != null && isValidLanguage(lang)) {
                         langCache.put(uuid, lang);
                         return lang;
                     }
@@ -297,7 +315,8 @@ public class DatabaseManager {
                 try (ResultSet result = statement.executeQuery()) {
                     if (result.next()) {
                         String lang = result.getString("lang");
-                        if (lang != null) {
+                        if (lang != null && isValidLanguage(lang)) {
+                            lang = lang.toLowerCase(Locale.ROOT);
                             langCache.put(uuid, lang);
                             return lang;
                         }
@@ -340,7 +359,7 @@ public class DatabaseManager {
         if (uuid == null || lang == null) return;
 
         lang = lang.toLowerCase(Locale.ROOT);
-        if (!VALID_LANGUAGES.contains(lang)) return;
+        if (!isValidLanguage(lang)) return;
 
         String previousLanguage = getPlayerLanguage(uuid);
 
@@ -413,12 +432,117 @@ public class DatabaseManager {
 
     public void updatePlayerLanguageByName(String playerName, String lang) {
         if (playerName == null || !playerName.matches("^[a-zA-Z0-9_]{1,16}$")) return;
-        if (lang == null || !VALID_LANGUAGES.contains(lang.toLowerCase(Locale.ROOT))) return;
+        if (lang == null || !isValidLanguage(lang)) return;
 
         @SuppressWarnings("deprecation")
         OfflinePlayer target = Bukkit.getOfflinePlayer(playerName);
         updatePlayerLanguage(target.getUniqueId(), lang);
     }
+    // ---------------------------------------------------------------------
+    // Extension persistent cache. SQL backends store data in EXTENSIONS;
+    // Redis uses an isolated keyspace with the same namespace semantics.
+    // ---------------------------------------------------------------------
+    private String extensionRedisKey(String extensionId, String key) {
+        return redisPrefix() + "extensions:" + extensionId + ":" + key;
+    }
+
+    private void validateExtensionCacheInput(String extensionId, String key) {
+        if (extensionId == null || !extensionId.matches("[a-z0-9][a-z0-9_-]{1,63}"))
+            throw new IllegalArgumentException("Invalid extension ID");
+        if (key == null || key.isBlank() || key.length() > 512 || key.indexOf('\0') >= 0)
+            throw new IllegalArgumentException("Invalid extension cache key");
+    }
+
+    public synchronized String getExtensionCache(String extensionId, String key) {
+        validateExtensionCacheInput(extensionId, key);
+        try {
+            checkConnection();
+            if ("redis".equals(type)) {
+                try (Jedis jedis = redisPool.getResource()) { return jedis.get(extensionRedisKey(extensionId, key)); }
+            }
+            try (PreparedStatement ps = connection.prepareStatement(
+                    "SELECT cache_value, expires_at FROM EXTENSIONS WHERE extension_id = ? AND cache_key = ?")) {
+                ps.setString(1, extensionId); ps.setString(2, key);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) return null;
+                    long expires = rs.getLong("expires_at");
+                    if (expires > 0 && expires <= System.currentTimeMillis()) {
+                        removeExtensionCache(extensionId, key); return null;
+                    }
+                    return rs.getString("cache_value");
+                }
+            }
+        } catch (Exception e) { plugin.getLogger().warning("Extension cache read failed [" + extensionId + "]: " + e.getMessage()); return null; }
+    }
+
+    public synchronized void putExtensionCache(String extensionId, String key, String value, long ttlSeconds) {
+        validateExtensionCacheInput(extensionId, key);
+        if (value == null) throw new IllegalArgumentException("Cache value cannot be null");
+        long now = System.currentTimeMillis();
+        long expires = ttlSeconds <= 0 ? 0 : now + Math.min(ttlSeconds, 31_536_000L) * 1000L;
+        try {
+            checkConnection();
+            if ("redis".equals(type)) {
+                try (Jedis jedis = redisPool.getResource()) {
+                    String redisKey = extensionRedisKey(extensionId, key);
+                    if (ttlSeconds > 0) jedis.setex(redisKey, Math.min(ttlSeconds, 31_536_000L), value);
+                    else jedis.set(redisKey, value);
+                }
+                return;
+            }
+            String sql = switch (type) {
+                case "mysql", "mariadb" -> "INSERT INTO EXTENSIONS (extension_id, cache_key, cache_value, expires_at, updated_at) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE cache_value=VALUES(cache_value), expires_at=VALUES(expires_at), updated_at=VALUES(updated_at)";
+                case "h2" -> "MERGE INTO EXTENSIONS (extension_id, cache_key, cache_value, expires_at, updated_at) KEY(extension_id, cache_key) VALUES (?, ?, ?, ?, ?)";
+                default -> "INSERT INTO EXTENSIONS (extension_id, cache_key, cache_value, expires_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(extension_id, cache_key) DO UPDATE SET cache_value=excluded.cache_value, expires_at=excluded.expires_at, updated_at=excluded.updated_at";
+            };
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                ps.setString(1, extensionId); ps.setString(2, key); ps.setString(3, value); ps.setLong(4, expires); ps.setLong(5, now); ps.executeUpdate();
+            }
+        } catch (Exception e) { plugin.getLogger().warning("Extension cache write failed [" + extensionId + "]: " + e.getMessage()); }
+    }
+
+    public synchronized boolean removeExtensionCache(String extensionId, String key) {
+        validateExtensionCacheInput(extensionId, key);
+        try {
+            checkConnection();
+            if ("redis".equals(type)) { try (Jedis jedis = redisPool.getResource()) { return jedis.del(extensionRedisKey(extensionId, key)) > 0; } }
+            try (PreparedStatement ps = connection.prepareStatement("DELETE FROM EXTENSIONS WHERE extension_id = ? AND cache_key = ?")) {
+                ps.setString(1, extensionId); ps.setString(2, key); return ps.executeUpdate() > 0;
+            }
+        } catch (Exception e) { plugin.getLogger().warning("Extension cache delete failed [" + extensionId + "]: " + e.getMessage()); return false; }
+    }
+
+    public synchronized void clearExtensionCache(String extensionId) {
+        if (extensionId == null || !extensionId.matches("[a-z0-9][a-z0-9_-]{1,63}")) throw new IllegalArgumentException("Invalid extension ID");
+        try {
+            checkConnection();
+            if ("redis".equals(type)) {
+                try (Jedis jedis = redisPool.getResource()) {
+                    String pattern = extensionRedisKey(extensionId, "*"); String cursor = "0";
+                    do { var result = jedis.scan(cursor, new redis.clients.jedis.params.ScanParams().match(pattern).count(500)); cursor = result.getCursor(); if (!result.getResult().isEmpty()) jedis.del(result.getResult().toArray(String[]::new)); } while (!"0".equals(cursor));
+                } return;
+            }
+            try (PreparedStatement ps = connection.prepareStatement("DELETE FROM EXTENSIONS WHERE extension_id = ?")) { ps.setString(1, extensionId); ps.executeUpdate(); }
+        } catch (Exception e) { plugin.getLogger().warning("Extension cache clear failed [" + extensionId + "]: " + e.getMessage()); }
+    }
+
+    public synchronized java.util.Set<String> getExtensionCacheKeys(String extensionId) {
+        if (extensionId == null || !extensionId.matches("[a-z0-9][a-z0-9_-]{1,63}")) throw new IllegalArgumentException("Invalid extension ID");
+        java.util.Set<String> keys = new java.util.LinkedHashSet<>();
+        try {
+            checkConnection();
+            if ("redis".equals(type)) {
+                try (Jedis jedis = redisPool.getResource()) {
+                    String cursor = "0"; do { var result = jedis.scan(cursor, new redis.clients.jedis.params.ScanParams().match(extensionRedisKey(extensionId, "*")).count(500)); cursor = result.getCursor(); for (String full : result.getResult()) keys.add(full.substring(extensionRedisKey(extensionId, "").length())); } while (!"0".equals(cursor));
+                } return java.util.Set.copyOf(keys);
+            }
+            try (PreparedStatement ps = connection.prepareStatement("SELECT cache_key FROM EXTENSIONS WHERE extension_id = ? AND (expires_at = 0 OR expires_at > ?)")) {
+                ps.setString(1, extensionId); ps.setLong(2, System.currentTimeMillis()); try (ResultSet rs = ps.executeQuery()) { while (rs.next()) keys.add(rs.getString(1)); }
+            }
+        } catch (Exception e) { plugin.getLogger().warning("Extension cache key listing failed [" + extensionId + "]: " + e.getMessage()); }
+        return java.util.Set.copyOf(keys);
+    }
+
     @Deprecated
     public synchronized String getCachedTranslation(String cacheType, String cacheKey) {
         if (cacheType == null || cacheKey == null) return null;

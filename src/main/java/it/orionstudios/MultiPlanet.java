@@ -240,6 +240,7 @@ public class MultiPlanet extends JavaPlugin {
             translationEngine.warmUp();
         }
 
+        if (extensionManager != null) extensionManager.publish(new it.orionstudios.extensions.api.events.PluginReloadEvent(System.currentTimeMillis()));
         getLogger().info("MultiPlanet reloaded");
     }
 

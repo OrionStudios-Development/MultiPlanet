@@ -27,7 +27,8 @@ public class ConfirmGui {
 
         ConfigurationSection config = plugin.getConfig().getConfigurationSection("guis.confirm");
         String rawTitle = config != null ? config.getString("title", "&8Confirm: %language%") : "&8Confirm: %language%";
-        this.title = MultiPlanet.colorize(rawTitle.replace("%language%", targetLang.toUpperCase()));
+        String languageLabel = plugin.getExtensionManager() == null ? targetLang.toUpperCase() : plugin.getExtensionManager().getLanguageDefinition(targetLang).map(it.orionstudios.extensions.api.LanguageDefinition::nativeName).orElse(targetLang.toUpperCase());
+        this.title = MultiPlanet.colorize(rawTitle.replace("%language%", languageLabel));
     }
 
     public String getTargetLang() {
@@ -112,12 +113,13 @@ public class ConfirmGui {
         SkullMeta meta = (SkullMeta) item.getItemMeta();
         if (meta == null) return item;
 
-        meta.setDisplayName(MultiPlanet.colorize("&e&lTarget Language: &6" + targetLang.toUpperCase()));
+        String languageLabel = plugin.getExtensionManager() == null ? targetLang.toUpperCase() : plugin.getExtensionManager().getLanguageDefinition(targetLang).map(it.orionstudios.extensions.api.LanguageDefinition::nativeName).orElse(targetLang.toUpperCase());
+        meta.setDisplayName(MultiPlanet.colorize("&e&lTarget Language: &6" + languageLabel));
 
         List<String> lore = new ArrayList<>();
         lore.add("");
         lore.add(MultiPlanet.colorize("&7You are about to change your"));
-        lore.add(MultiPlanet.colorize("&7global language to &f" + targetLang.toUpperCase() + "&7."));
+        lore.add(MultiPlanet.colorize("&7global language to &f" + languageLabel + "&7."));
         lore.add("");
         lore.add(MultiPlanet.colorize("&8ID: " + targetLang.toLowerCase()));
         meta.setLore(lore);

@@ -86,7 +86,7 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
                 processAdminCommand(sender, args);
                 return true;
             }
-            if (sender instanceof Player player && (sub.equals("it") || sub.equals("en") || sub.equals("es"))) {
+            if (sender instanceof Player player && (plugin.getExtensionManager() != null && plugin.getExtensionManager().isLanguageRegistered(sub))) {
                 new ConfirmGui(plugin, sub).open(player);
                 return true;
             }
@@ -374,7 +374,7 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
 
                 if (pSub.equals("language") && args.length >= 6 && args[4].equalsIgnoreCase("set")) {
                     String targetLang = args[5].toLowerCase();
-                    if (!Arrays.asList("it", "en", "es").contains(targetLang)) {
+                    if (plugin.getExtensionManager() == null || !plugin.getExtensionManager().isLanguageRegistered(targetLang)) {
                         sender.sendMessage(prefix + plugin.getMessage("admin.player-lang-invalid"));
                         return;
                     }
@@ -1000,7 +1000,7 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
     public @Nullable List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command, @NotNull String alias, @NotNull String[] args) {
         if (args.length == 0) return Collections.emptyList();
         if (args.length == 1) {
-            List<String> options = new ArrayList<>(Arrays.asList("it", "en", "es"));
+            List<String> options = new ArrayList<>(plugin.getExtensionManager() == null ? Arrays.asList("it", "en", "es") : plugin.getExtensionManager().getRegisteredLanguages().stream().map(it.orionstudios.extensions.api.LanguageDefinition::code).toList());
             if (sender.hasPermission("multiplanet.admin")) options.add("admin");
             return suggest(args[0], options);
         }
@@ -1093,7 +1093,7 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
             return suggest(args[4], Collections.singletonList("set"));
         }
         if (section.equals("player") && args.length == 6 && args[3].equalsIgnoreCase("language") && args[4].equalsIgnoreCase("set")) {
-            return suggest(args[5], Arrays.asList("it", "en", "es"));
+            return suggest(args[5], plugin.getExtensionManager() == null ? Arrays.asList("it", "en", "es") : plugin.getExtensionManager().getRegisteredLanguages().stream().map(it.orionstudios.extensions.api.LanguageDefinition::code).toList());
         }
         return Collections.emptyList();
     }
