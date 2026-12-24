@@ -12,7 +12,9 @@ import org.bukkit.entity.Player;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.CompletionException;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -23,6 +25,7 @@ final class DisplayTranslationSupport {
 
     private final MultiPlanet plugin;
     private final String context;
+    private final Set<TranslationCache.Key> warming = ConcurrentHashMap.newKeySet();
 
     DisplayTranslationSupport(MultiPlanet plugin, String context) {
         this.plugin = plugin;
@@ -30,13 +33,18 @@ final class DisplayTranslationSupport {
     }
 
     void clearCache() {
+        warming.clear();
     }
 
+    /**
+     * Runs on the netty thread that is writing the packet, so it must never block: only the RAM
+     * cache is read here, and a miss schedules the translation in the background.
+     */
     Component translate(Component component, Player player) {
         if (component == null || player == null || !player.isOnline()) return component;
 
-        String language = plugin.getDatabaseManager().getPlayerLanguage(player.getUniqueId());
-        if (language == null || language.isBlank() || language.equalsIgnoreCase("it") || language.equalsIgnoreCase("auto")) {
+        String language = plugin.getDatabaseManager().getPlayerLanguageCached(player.getUniqueId());
+        if (language == null || language.isBlank() || language.equalsIgnoreCase("auto")) {
             return component;
         }
 
@@ -111,9 +119,20 @@ final class DisplayTranslationSupport {
         String core = text.substring(start, end);
         if (core.isEmpty()) return text;
 
-        TranslationCache cache = plugin.getCache();
+        TranslationCache.Key key = key(core, language);
+        String cached = plugin.getCache().getIfPresent(key);
 
-        TranslationCache.Key key = new TranslationCache.Key(
+        if (cached != null && !cached.isBlank() && !cached.equals(core)) {
+            plugin.logDebug(context + " cache HIT: " + language, "TRANSLATION");
+            return text.substring(0, start) + cached + text.substring(end);
+        }
+
+        warm(core, language, key);
+        return text;
+    }
+
+    private TranslationCache.Key key(String core, String language) {
+        return new TranslationCache.Key(
                 TranslationCache.Area.OTHER,
                 language,
                 context,
@@ -121,49 +140,49 @@ final class DisplayTranslationSupport {
                 core,
                 CACHE_REVISION
         );
+    }
+
+    /**
+     * Fills the cache off the packet thread. The current packet keeps the original text; every
+     * later packet with the same text is served from RAM.
+     */
+    private void warm(String core, String language, TranslationCache.Key key) {
+        if (!plugin.isEnabled() || !warming.add(key)) return;
 
         try {
-            String cached = cache.lookup(key).join();
-
-            if (cached != null && !cached.isBlank() && !cached.equals(core)) {
-                plugin.logDebug(context + " cache HIT: " + language, "TRANSLATION");
-                return text.substring(0, start) + cached + text.substring(end);
-            }
-        } catch (CompletionException error) {
-            plugin.logDebug(context + " Redis lookup: " + error.getMessage(), "TRANSLATION");
-        }
-
-        try {
-            PluginNameProtector.ProtectedText protectedText = PluginNameProtector.protect(core);
-
-            String translated = plugin.getTranslationEngine().translateSync(
-                    "auto",
-                    language,
-                    protectedText.text()
-            );
-
-            if (translated == null || translated.isBlank() || translated.equals(protectedText.text())) {
-                return text;
-            }
-
-            String restored = protectedText.restore(translated);
-
-            if (restored == null || restored.isBlank() || restored.equals(core)) {
-                return text;
-            }
-
-            try {
-                cache.save(key, restored).join();
-                plugin.logDebug(context + " saved in Redis: " + language, "TRANSLATION");
-            } catch (CompletionException error) {
-                plugin.logDebug(context + " Redis save: " + error.getMessage(), "TRANSLATION");
-            }
-
-            return text.substring(0, start) + restored + text.substring(end);
-
+            plugin.getCache().lookup(key)
+                    .thenCompose(stored -> {
+                        if (stored != null && !stored.isBlank()) return CompletableFuture.completedFuture(stored);
+                        return translateAndStore(core, language, key);
+                    })
+                    .whenComplete((value, error) -> {
+                        warming.remove(key);
+                        if (error != null) {
+                            plugin.logDebug(context + " warm up failed: " + error.getMessage(), "TRANSLATION");
+                        }
+                    });
         } catch (Exception error) {
-            plugin.logDebug(context + " translation: " + error.getMessage(), "TRANSLATION");
-            return text;
+            warming.remove(key);
+            plugin.logDebug(context + " warm up error: " + error.getMessage(), "TRANSLATION");
         }
+    }
+
+    private CompletableFuture<String> translateAndStore(String core, String language, TranslationCache.Key key) {
+        PluginNameProtector.ProtectedText protectedText = PluginNameProtector.protect(core);
+
+        return plugin.getTranslationEngine()
+                .translateWithContext("auto", language, protectedText.text(), null, null, false)
+                .thenCompose(translated -> {
+                    if (translated == null || translated.isBlank() || translated.equals(protectedText.text())) {
+                        return CompletableFuture.completedFuture(null);
+                    }
+
+                    String restored = protectedText.restore(translated);
+                    if (restored == null || restored.isBlank() || restored.equals(core)) {
+                        return CompletableFuture.completedFuture(null);
+                    }
+
+                    return plugin.getCache().save(key, restored).thenApply(ignored -> restored);
+                });
     }
 }

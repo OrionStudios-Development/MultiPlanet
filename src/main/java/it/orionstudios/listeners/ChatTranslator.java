@@ -17,12 +17,18 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 
+import net.kyori.adventure.audience.Audience;
+
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 public class ChatTranslator implements Listener {
 
@@ -35,6 +41,8 @@ public class ChatTranslator implements Listener {
     private final PlainTextComponentSerializer plain = PlainTextComponentSerializer.plainText();
     private final LegacyComponentSerializer legacy = LegacyComponentSerializer.legacySection();
     private final Map<TranslationCache.Key, CompletableFuture<String>> inFlight = new ConcurrentHashMap<>();
+    private volatile String bypassFingerprint;
+    private volatile long bypassFingerprintAt;
 
     public ChatTranslator(MultiPlanet plugin, DatabaseManager database) {
         this.plugin = plugin;
@@ -48,7 +56,25 @@ public class ChatTranslator implements Listener {
         return compact.length() > 180 ? compact.substring(0, 180) + "..." : compact;
     }
 
+    /**
+     * Part of every cache key, so it used to be recomputed (stream + sort + toString) once per
+     * message and per language. Refreshed at most every five seconds instead.
+     */
     private String bypassFingerprint() {
+        long now = System.nanoTime();
+        String cached = bypassFingerprint;
+
+        if (cached != null && now - bypassFingerprintAt < TimeUnit.SECONDS.toNanos(5)) {
+            return cached;
+        }
+
+        String computed = computeBypassFingerprint();
+        bypassFingerprint = computed;
+        bypassFingerprintAt = now;
+        return computed;
+    }
+
+    private String computeBypassFingerprint() {
         return plugin.getConfig().getStringList("bypass_words").stream()
                 .filter(word -> word != null && !word.isBlank())
                 .map(word -> word.toLowerCase(Locale.ROOT).trim())
@@ -166,23 +192,6 @@ public class ChatTranslator implements Listener {
         return future;
     }
 
-    private void warmTranslation(
-            String text,
-            String language,
-            UUID senderId,
-            String senderName,
-            boolean internalMode
-    ) {
-        translateCached(text, language, senderId, senderName, internalMode)
-                .exceptionally(error -> {
-                    plugin.logDebug(
-                            "Chat translation failed: " + error.getMessage(),
-                            "CHAT"
-                    );
-                    return text;
-                });
-    }
-
     private Component replaceMessage(
             ChatRenderer renderer,
             Player source,
@@ -256,7 +265,7 @@ public class ChatTranslator implements Listener {
             if (audience instanceof Player viewer) {
                 languages.put(
                         viewer.getUniqueId(),
-                        normalizeLanguage(database.getPlayerLanguage(viewer.getUniqueId()))
+                        normalizeLanguage(database.getPlayerLanguageCached(viewer.getUniqueId()))
                 );
             }
         }
@@ -289,73 +298,95 @@ public class ChatTranslator implements Listener {
         }
 
         ChatRenderer previousRenderer = event.renderer();
+        Component displayName = sender.displayName();
 
-        Map<String, CompletableFuture<String>> pending = new HashMap<>();
+        Map<String, String> ready = new HashMap<>();
+        Set<String> missing = new HashSet<>();
 
-        for (String language : new java.util.HashSet<>(languages.values())) {
-            pending.put(
-                    language,
-                    translateCached(rawText, language, senderId, senderName, false)
-            );
+        for (String language : new HashSet<>(languages.values())) {
+            String cached = getCached(rawText, language);
+            if (cached != null && !cached.isBlank()) ready.put(language, cached);
+            else missing.add(language);
         }
 
-        try {
-            CompletableFuture.allOf(
-                    pending.values().toArray(new CompletableFuture[0])
-            ).orTimeout(4, java.util.concurrent.TimeUnit.SECONDS).join();
-        } catch (Exception error) {
-            plugin.getLogger().warning(
-                    "[MultiPlanet] Chat translation timed out: "
-                            + error.getMessage()
-            );
-        }
+        // Viewers whose translation is not cached yet are taken out of this event and served as
+        // soon as the provider answers: the chat thread is never blocked waiting for the network.
+        Map<UUID, String> deferred = new HashMap<>();
 
-        Map<String, String> translations = new HashMap<>();
-
-        pending.forEach((language, future) -> {
+        if (!missing.isEmpty()) {
             try {
-                String translated = future.getNow(rawText);
+                Iterator<Audience> iterator = event.viewers().iterator();
+                while (iterator.hasNext()) {
+                    Audience audience = iterator.next();
+                    if (!(audience instanceof Player viewer)) continue;
 
-                translations.put(
-                        language,
-                        translated == null || translated.isBlank()
-                                ? rawText : translated
-                );
-            } catch (Exception error) {
-                translations.put(language, rawText);
-                plugin.getLogger().warning(
-                        "[MultiPlanet] Translation failed for " + language
-                                + ": " + error.getMessage()
-                );
+                    String language = languages.get(viewer.getUniqueId());
+                    if (language == null || !missing.contains(language)) continue;
+
+                    deferred.put(viewer.getUniqueId(), language);
+                    iterator.remove();
+                }
+            } catch (UnsupportedOperationException error) {
+                // this Paper build does not allow editing the viewer list: keep everyone on the
+                // original message and only warm the cache for the next one
+                deferred.clear();
+                plugin.logDebug("[CHAT] viewer list is immutable, deferred delivery disabled", "CHAT");
             }
-        });
+        }
 
-        event.renderer((source, displayName, message, viewer) -> {
+        for (String language : missing) {
+            CompletableFuture<String> pending =
+                    translateCached(rawText, language, senderId, senderName, false);
+
+            if (deferred.isEmpty()) {
+                pending.exceptionally(error -> {
+                    plugin.logDebug("Chat translation failed: " + error.getMessage(), "CHAT");
+                    return rawText;
+                });
+                continue;
+            }
+
+            pending.whenComplete((translated, error) -> {
+                if (!plugin.isEnabled()) return;
+
+                String result = error != null || translated == null || translated.isBlank()
+                        ? rawText : translated;
+
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    deferred.forEach((viewerId, viewerLanguage) -> {
+                        if (!language.equals(viewerLanguage)) return;
+
+                        Player viewer = Bukkit.getPlayer(viewerId);
+                        if (viewer == null || !viewer.isOnline()) return;
+
+                        Component message = result.equals(rawText)
+                                ? originalMessage
+                                : Component.text(result).style(originalMessage.style());
+
+                        viewer.sendMessage(previousRenderer.render(sender, displayName, message, viewer));
+                    });
+                });
+            });
+        }
+
+        if (ready.isEmpty()) return;
+
+        event.renderer((source, viewerName, message, viewer) -> {
             if (!(viewer instanceof Player playerViewer)) {
-                return previousRenderer.render(source, displayName, message, viewer);
+                return previousRenderer.render(source, viewerName, message, viewer);
             }
 
             String language = languages.get(playerViewer.getUniqueId());
-
             if (language == null) {
-                return previousRenderer.render(source, displayName, message, viewer);
+                return previousRenderer.render(source, viewerName, message, viewer);
             }
 
-            String translated = translations.get(language);
-
-            if (translated == null || translated.isBlank()
-                    || translated.equals(rawText)) {
-                return previousRenderer.render(source, displayName, message, viewer);
+            String translated = ready.get(language);
+            if (translated == null || translated.isBlank() || translated.equals(rawText)) {
+                return previousRenderer.render(source, viewerName, message, viewer);
             }
 
-            return replaceMessage(
-                    previousRenderer,
-                    source,
-                    displayName,
-                    message,
-                    translated,
-                    viewer
-            );
+            return replaceMessage(previousRenderer, source, viewerName, message, translated, viewer);
         });
     }
 }

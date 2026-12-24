@@ -41,7 +41,7 @@ public class TabTranslator {
 
     public String translateLine(String originalLine, UUID playerUUID) {
         if (originalLine == null || originalLine.isBlank() || playerUUID == null) return originalLine;
-        String targetLang = database.getPlayerLanguage(playerUUID);
+        String targetLang = database.getPlayerLanguageCached(playerUUID);
         if (targetLang == null || targetLang.isBlank() || targetLang.equalsIgnoreCase("auto")) return originalLine;
         targetLang = targetLang.toLowerCase(Locale.ROOT);
         String normalized = LEGACY.serialize(ColorFormatter.format(originalLine));

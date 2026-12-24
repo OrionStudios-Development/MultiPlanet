@@ -5,7 +5,7 @@
 #  |_|  |_|\__,_|_|\__|_| |_|   |_|\__,_|_| |_|\___|\__|
 #
 #              Advanced Translation System
-#                  Version: 0.2.4
+#                  Version: 1.1.1
 #                Developed by OrionStudios
 #               Thank you for the support ❤️️
 #
@@ -19,6 +19,19 @@
 # to the console to help you identify potential issues.
 # [Default: false]
 debug: false
+
+# Language used while a player's choice is still unknown
+# (first join, or the client locale is not supported).
+# Must be one of the codes declared in languages.yml
+# [Default: en]
+default-language: "en"
+
+# Language the server itself is written in.
+# Messages already in this language are not sent to the translator,
+# which saves one provider call for every player who reads that language.
+# Use "auto" to always translate.
+# [Default: en]
+source-language: "en"
 
 # +------------------------------------------------------+
 # |                PROVIDER & CACHE                      |
@@ -67,16 +80,25 @@ translation:
     # Enable or disable translation for general server GUIs
     guis: true
 
-  # This config refers to cache management,
-  # if enabled then you will see the creation of
-  # various .json files containing the various translations performed
-  # If activated this leads to a decrease in message delay in the long run
+  # Translation cache. Translations are kept in RAM and, on top of that, in a
+  # persistent store so they survive a restart.
+  # This lowers the delay of every message and the number of provider calls.
   #
   # [Default: true]
   cache:
     enabled: true
-    # Redis is the Database used to store the Cache
-    # You have to set this config for the cache to work
+
+    # Where translations are persisted:
+    # - "auto"   : Redis when the host below answers, otherwise the local file
+    # - "redis"  : Redis only (falls back to the local file if unreachable)
+    # - "local"  : local file translations.db in the plugin folder (no Redis needed)
+    # - "memory" : nothing is persisted, the cache is lost on restart
+    #
+    # [Default: auto]
+    backend: "auto"
+
+    # Redis settings, used when backend is "auto" or "redis".
+    # Leave the host empty to skip Redis entirely.
     redis:
       host: localhost
       port: 6379
@@ -111,11 +133,6 @@ chat:
   # Supports Placeholders from PlaceholderAPI (e.g., %player_name%, %luckperms_prefix%)
   # Use %message% where you want the translated text to appear.
   layout: "%luckperms_prefix%%player_name%§8> §f%message%"
-
-  # The chat Working mode, you can choose between Advanced and Performance.
-  # Advanced: It translates the message in every language increasing the delay of the message output, this mode increase the delay
-  # Performance: It translates the message in the language of the players that are watching the chat, this mode decrease the delay
-  working-mode: advanced
 
 # Bypass Words
 # Here you can add Infinite words that will
@@ -174,8 +191,8 @@ database:
   # - "mariadb": Connects to an online/remote database (requires setup below).
   # - "redis": Connects to an online/remote database (requires setup below).
   #
-  # NOTE: If 'velocity-mode' is enabled, the type has to be "mysql"
-  # so that all servers in the network can read and write to the same data source.
+  # NOTE: on a network, every server must point at the same "mysql",
+  # "mariadb" or "redis" source, otherwise each one keeps its own languages.
   #
   # [Default: sqlite]
   type: "sqlite"
@@ -200,11 +217,22 @@ database:
     # Enable SSL for secure connections (recommended for remote databases)
     useSSL: false
 
+  # Configure this section ONLY if you have set type to "redis".
+  # When it is missing, the translation cache Redis settings above are reused.
+  redis:
+    host: "localhost"
+    port: 6379
+    password: ""
+    database: 0
+    timeout: 3000
+    key-prefix: "multiplanet:"
+
 # +------------------------------------------------------+
 # |                   Guis Configuration                 |
 # +------------------------------------------------------+
 guis:
   language:
+    # The list of languages is NOT here: it is in languages.yml
     title: "&8Select your Language"
     rows: 6
     system-items:
@@ -234,30 +262,21 @@ guis:
           - "&7Click on one of the flags below."
           - "&7The system will instantly update"
           - "&7your profile and save it online."
-      lang-it:
-        slot: 39
-        name: "&#2ecc71&l» &a&lITALIANO &2&l«"
-        texture: "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvODVjZTg5MjIzZmE0MmZlMDZhZDY1ZDhkNDRjYTQxMmFlODk5YzgzMTMwOWQ2ODkyNGRmZTBkMTQyZmRiZWVhNCJ9fX0="
-        lore:
-          - "&7Scegliendo questa lingua otterrai"
-          - "&7la traduzione completa di ogni"
-          - "&7messaggio di sistema in &fItaliano&7."
-      lang-en:
-        slot: 40
-        name: "&#3498db&l» &3&lENGLISH &#3498db&l«"
-        texture: "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvODgzMWM3M2Y1NDY4ZTg4OGMzMDE5ZTI4NDdlNDQyZGZhYTg4ODk4ZDUwY2NmMDFmZDJmOTE0YWY1NDRkNTM2OCJ9fX0="
-        lore:
-          - "&7By selecting this language, you"
-          - "&7will receive all system messages"
-          - "&7translated into &fEnglish&7."
-      lang-es:
-        slot: 41
-        name: "&#f1c40f&l» &6&lESPAÑOL &e&l«"
-        texture: "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvMzJiZDQ1MjE5ODMzMDllMGFkNzZjMWVlMjk4NzQyODc5NTdlYzNkOTZmOGQ4ODkzMjRkYThjODg3ZTQ4NWVhOCJ9fX0="
-        lore:
-          - "&7Al seleccionar este idioma, recibirás"
-          - "&7todos los mensagens del sistema"
-          - "&7traducidos al &fEspañol&7."
+      previous-page:
+        slot: 45
+        material: ARROW
+        name: "&e&l« PREVIOUS PAGE"
+      next-page:
+        slot: 53
+        material: ARROW
+        name: "&e&lNEXT PAGE »"
+
+    # Slots where the language items are placed, centred automatically.
+    # When the declared languages do not fit, the menu adds pages and uses
+    # the previous-page / next-page items above.
+    # The languages themselves (name, skin, description) are in languages.yml
+    language-slots: [37, 38, 39, 40, 41, 42, 43]
+
     custom-items:
       filler:
         material: GRAY_STAINED_GLASS_PANE

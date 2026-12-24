@@ -20,6 +20,7 @@ public class ConfirmGui {
     private final MultiPlanet plugin;
     private final String targetLang;
     private final String title;
+    private final it.orionstudios.languages.LanguageRegistry.Language language;
 
     public ConfirmGui(MultiPlanet plugin, String targetLang) {
         this.plugin = plugin;
@@ -27,8 +28,8 @@ public class ConfirmGui {
 
         ConfigurationSection config = plugin.getConfig().getConfigurationSection("guis.confirm");
         String rawTitle = config != null ? config.getString("title", "&8Confirm: %language%") : "&8Confirm: %language%";
-        String languageLabel = plugin.getExtensionManager() == null ? targetLang.toUpperCase() : plugin.getExtensionManager().getLanguageDefinition(targetLang).map(it.orionstudios.extensions.api.LanguageDefinition::nativeName).orElse(targetLang.toUpperCase());
-        this.title = MultiPlanet.colorize(rawTitle.replace("%language%", languageLabel));
+        this.title = MultiPlanet.colorize(rawTitle.replace("%language%", targetLang.toUpperCase()));
+        this.language = plugin.getLanguages() == null ? null : plugin.getLanguages().get(targetLang);
     }
 
     public String getTargetLang() {
@@ -102,32 +103,29 @@ public class ConfirmGui {
     }
 
     public ItemStack getLangHead() {
-        ConfigurationSection langConfig = plugin.getConfig().getConfigurationSection("guis.language.system-items");
-        String texture = "";
-        if (langConfig != null) {
-            ConfigurationSection sec = langConfig.getConfigurationSection("lang-" + targetLang.toLowerCase());
-            if (sec != null) texture = sec.getString("texture", "");
-        }
+        // name, material and skin come from languages.yml instead of three fixed config entries
+        String texture = language == null ? "" : language.texture();
+        String display = language == null ? targetLang.toUpperCase() : language.displayName();
+        Material material = language == null ? Material.PLAYER_HEAD : language.material();
 
-        ItemStack item = new ItemStack(Material.PLAYER_HEAD);
-        SkullMeta meta = (SkullMeta) item.getItemMeta();
+        ItemStack item = new ItemStack(material);
+        ItemMeta meta = item.getItemMeta();
         if (meta == null) return item;
 
-        String languageLabel = plugin.getExtensionManager() == null ? targetLang.toUpperCase() : plugin.getExtensionManager().getLanguageDefinition(targetLang).map(it.orionstudios.extensions.api.LanguageDefinition::nativeName).orElse(targetLang.toUpperCase());
-        meta.setDisplayName(MultiPlanet.colorize("&e&lTarget Language: &6" + languageLabel));
+        meta.setDisplayName(MultiPlanet.colorize("&e&lTarget Language: &6" + display));
 
         List<String> lore = new ArrayList<>();
         lore.add("");
         lore.add(MultiPlanet.colorize("&7You are about to change your"));
-        lore.add(MultiPlanet.colorize("&7global language to &f" + languageLabel + "&7."));
+        lore.add(MultiPlanet.colorize("&7global language to &f" + display + "&7."));
         lore.add("");
         lore.add(MultiPlanet.colorize("&8ID: " + targetLang.toLowerCase()));
         meta.setLore(lore);
 
-        if (!texture.isEmpty()) {
+        if (meta instanceof SkullMeta skullMeta && !texture.isEmpty()) {
             com.destroystokyo.paper.profile.PlayerProfile profile = Bukkit.createProfile(UUID.randomUUID(), "");
             profile.setProperty(new com.destroystokyo.paper.profile.ProfileProperty("textures", texture));
-            meta.setPlayerProfile(profile);
+            skullMeta.setPlayerProfile(profile);
         }
 
         item.setItemMeta(meta);

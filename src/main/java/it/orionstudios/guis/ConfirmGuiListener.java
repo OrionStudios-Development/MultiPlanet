@@ -45,8 +45,7 @@ public class ConfirmGuiListener implements Listener {
             String prefix = plugin.getMessage("general.prefix");
             String rawMsg = plugin.getMessage("language.updated");
 
-            String cleanName = langCode.equalsIgnoreCase("it") ? "Italiano" :
-                    langCode.equalsIgnoreCase("es") ? "Español" : "English";
+            String cleanName = plugin.getLanguages().displayName(langCode);
 
             String msgWithPlaceholder = rawMsg.replace("%language%", cleanName);
 

@@ -9,14 +9,8 @@ public interface ExtensionContext {
     JavaPlugin hostPlugin();
     LanguageService languages();
     TranslationService translations();
-    /** Persistent storage isolated by extension ID; backed by the EXTENSIONS SQL table (or Redis keyspace). */
-    ExtensionCache cache();
-    /** Shared ordered asset pipeline, suitable for resource-pack and UI transformations. */
-    AssetService assets();
     ProtectionService protection();
     ExtensionEvents events();
     void registerListener(Listener listener);
     void trackTask(BukkitTask task);
-    /** Register an AutoCloseable resource so it is closed on extension unload. */
-    void trackResource(AutoCloseable resource);
 }

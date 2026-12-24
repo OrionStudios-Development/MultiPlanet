@@ -1,6 +1,7 @@
 package it.orionstudios.commands;
 
 import eu.decentsoftware.holograms.api.DecentHologramsAPI;
+import it.orionstudios.utils.MpError;
 import it.orionstudios.MultiPlanet;
 import it.orionstudios.extensions.internal.ExtensionManager;
 import it.orionstudios.guis.ConfirmGui;
@@ -86,7 +87,7 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
                 processAdminCommand(sender, args);
                 return true;
             }
-            if (sender instanceof Player player && (plugin.getExtensionManager() != null && plugin.getExtensionManager().isLanguageRegistered(sub))) {
+            if (sender instanceof Player player && plugin.getLanguages().isSupported(sub)) {
                 new ConfirmGui(plugin, sub).open(player);
                 return true;
             }
@@ -354,12 +355,14 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
                     return;
                 }
                 String newTranslator = args[2].toLowerCase();
-                List<String> validTranslators = Arrays.asList("google", "google-free", "libretranslate", "libretranslate-free", "mymemory", "custom");
+                List<String> validTranslators = providerNames();
                 if (!validTranslators.contains(newTranslator)) {
-                    sender.sendMessage(prefix + plugin.getMessage("admin.translator-invalid"));
+                    sender.sendMessage(prefix + plugin.getMessage("admin.translator-invalid")
+                            .replace("%providers%", String.join(", ", validTranslators)));
                     return;
                 }
-                plugin.getConfig().set("translator.active-provider", newTranslator);
+                // used to write translator.active-provider, a path the engine never reads
+                plugin.getConfig().set("translation.active-provider", newTranslator);
                 plugin.saveConfig();
                 sender.sendMessage(prefix + plugin.getMessage("admin.translator-changed").replace("%translator%", newTranslator));
                 break;
@@ -374,8 +377,9 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
 
                 if (pSub.equals("language") && args.length >= 6 && args[4].equalsIgnoreCase("set")) {
                     String targetLang = args[5].toLowerCase();
-                    if (plugin.getExtensionManager() == null || !plugin.getExtensionManager().isLanguageRegistered(targetLang)) {
-                        sender.sendMessage(prefix + plugin.getMessage("admin.player-lang-invalid"));
+                    if (!plugin.getLanguages().isSupported(targetLang)) {
+                        sender.sendMessage(prefix + plugin.getMessage("admin.player-lang-invalid")
+                                .replace("%languages%", String.join(", ", plugin.getLanguages().codes())));
                         return;
                     }
 
@@ -692,7 +696,7 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
                     count++;
                 }
             } catch (Throwable t) {
-                plugin.logDebug("Error MP-113.3: " + t.getMessage(), "DEBUG");
+                plugin.logDebug(MpError.HLO_ERR_TRANSLATE.format(t.getMessage()), "DEBUG");
             }
         }
 
@@ -708,7 +712,7 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
                     count++;
                 }
             } catch (Throwable t) {
-                plugin.logDebug("Error MP-111.3: " + t.getMessage(), "DEBUG");
+                plugin.logDebug(MpError.PKT_ERR_HOLO_COMMAND.format(t.getMessage()), "DEBUG");
             }
         }
 
@@ -729,7 +733,7 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
                 hook.restoreAllHolograms();
                 count += hook.listHologramNames().size();
             } catch (Throwable t) {
-                plugin.logDebug("Error MP-111.2: " + t.getMessage(), "DEBUG");
+                plugin.logDebug(MpError.PKT_ERR_HOLO_RESTORE.format(t.getMessage()), "DEBUG");
             }
         }
 
@@ -741,7 +745,7 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
                 hook.restoreAllHolograms();
                 count += hook.listHologramNames().size();
             } catch (Throwable t) {
-                plugin.logDebug("Error MP-111.2: " + t.getMessage(), "DEBUG");
+                plugin.logDebug(MpError.PKT_ERR_HOLO_RESTORE.format(t.getMessage()), "DEBUG");
             }
         }
 
@@ -764,7 +768,7 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
                     restored = true;
                 }
             } catch (Throwable t) {
-                plugin.logDebug("Error MP-111.2: " + t.getMessage(), "DEBUG");
+                plugin.logDebug(MpError.PKT_ERR_HOLO_RESTORE.format(t.getMessage()), "DEBUG");
             }
         }
 
@@ -778,7 +782,7 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
                     restored = true;
                 }
             } catch (Throwable t) {
-                plugin.logDebug("Error MP-111.2: " + t.getMessage(), "DEBUG");
+                plugin.logDebug(MpError.PKT_ERR_HOLO_RESTORE.format(t.getMessage()), "DEBUG");
             }
         }
 
@@ -861,7 +865,7 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
                 }
             } catch (IOException e) {
                 sender.sendMessage(prefix + "§cError,check the console or contant an Administrator.");
-                plugin.logDebug("Error Cache Restore, MP-112 " + fname + ": " + e.getMessage(), "DEBUG");
+                plugin.logDebug(MpError.CCH_ERR.format(fname + ": " + e.getMessage()), "DEBUG");
             }
         }
         return filesChanged;
@@ -1000,7 +1004,7 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
     public @Nullable List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command, @NotNull String alias, @NotNull String[] args) {
         if (args.length == 0) return Collections.emptyList();
         if (args.length == 1) {
-            List<String> options = new ArrayList<>(plugin.getExtensionManager() == null ? Arrays.asList("it", "en", "es") : plugin.getExtensionManager().getRegisteredLanguages().stream().map(it.orionstudios.extensions.api.LanguageDefinition::code).toList());
+            List<String> options = new ArrayList<>(plugin.getLanguages().codes());
             if (sender.hasPermission("multiplanet.admin")) options.add("admin");
             return suggest(args[0], options);
         }
@@ -1021,7 +1025,7 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
                 case "tab", "holograms" -> suggest(args[2], Arrays.asList("true", "false", "translate"));
                 case "guis" -> suggest(args[2], Arrays.asList("true", "false", "inventory", "hotbar", "guis"));
                 case "bypasswords" -> suggest(args[2], Arrays.asList("add", "remove"));
-                case "translator" -> suggest(args[2], Arrays.asList("google", "google-free", "libretranslate", "libretranslate-free", "mymemory", "custom"));
+                case "translator" -> suggest(args[2], providerNames());
                 case "player" -> suggest(args[2], Bukkit.getOnlinePlayers().stream().map(Player::getName).toList());
                 case "cache" -> suggest(args[2], Arrays.asList("clear", "recovery"));
                 case "restore" -> {
@@ -1093,7 +1097,7 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
             return suggest(args[4], Collections.singletonList("set"));
         }
         if (section.equals("player") && args.length == 6 && args[3].equalsIgnoreCase("language") && args[4].equalsIgnoreCase("set")) {
-            return suggest(args[5], plugin.getExtensionManager() == null ? Arrays.asList("it", "en", "es") : plugin.getExtensionManager().getRegisteredLanguages().stream().map(it.orionstudios.extensions.api.LanguageDefinition::code).toList());
+            return suggest(args[5], plugin.getLanguages().codes());
         }
         return Collections.emptyList();
     }
@@ -1103,6 +1107,13 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
         StringUtil.copyPartialMatches(typed, new LinkedHashSet<>(values), matches);
         matches.sort(String.CASE_INSENSITIVE_ORDER);
         return matches;
+    }
+
+    /** Providers really registered by the engine, instead of a hardcoded list. */
+    private List<String> providerNames() {
+        if (plugin.getTranslationEngine() == null) return List.of("google-free", "mymemory", "google");
+        List<String> names = plugin.getTranslationEngine().availableProviders();
+        return names.isEmpty() ? List.of("google-free", "mymemory", "google") : names;
     }
 
     private List<String> bypassSuggestions() {
@@ -1134,7 +1145,7 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
                 );
             }
         } catch (Throwable e) {
-            plugin.logDebug("Error MP-111.1: " + e.getMessage(), "DEBUG");
+            plugin.logDebug(MpError.PKT_ERR_HOLO.format(e.getMessage()), "DEBUG");
         }
 
         try {
@@ -1145,7 +1156,7 @@ public class LanguageCommand implements CommandExecutor, TabCompleter {
                 );
             }
         } catch (Throwable e) {
-            plugin.logDebug("Error MP-111.1: " + e.getMessage(), "DEBUG");
+            plugin.logDebug(MpError.PKT_ERR_HOLO.format(e.getMessage()), "DEBUG");
         }
 
         cachedHologramNames = List.copyOf(names);

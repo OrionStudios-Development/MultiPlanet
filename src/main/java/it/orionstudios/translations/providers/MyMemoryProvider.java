@@ -4,26 +4,18 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import it.orionstudios.MultiPlanet;
 import it.orionstudios.translations.TranslationProvider;
+import it.orionstudios.utils.HttpClients;
 import okhttp3.*;
 
 import java.io.IOException;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 
 public class MyMemoryProvider implements TranslationProvider {
 
     private final OkHttpClient client;
 
     public MyMemoryProvider() {
-        Dispatcher dispatcher = new Dispatcher();
-        dispatcher.setMaxRequestsPerHost(20);
-        dispatcher.setMaxRequests(64);
-
-        this.client = new OkHttpClient.Builder()
-                .dispatcher(dispatcher)
-                .connectTimeout(3, TimeUnit.SECONDS)
-                .readTimeout(4, TimeUnit.SECONDS)
-                .build();
+        this.client = HttpClients.shared();
     }
 
     @Override

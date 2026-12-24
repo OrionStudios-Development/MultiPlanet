@@ -111,10 +111,10 @@ public class MultiPlanetExpansion extends PlaceholderExpansion {
         String raw = params.substring("translate_".length())
                 .replace(PERCENT_MASK, '%');
 
-        String lang = database.getPlayerLanguage(player.getUniqueId());
+        String lang = database.getPlayerLanguageCached(player.getUniqueId());
 
         if (lang == null || lang.equalsIgnoreCase("auto")
-                || lang.equalsIgnoreCase("en")) {
+                || plugin.getLanguages().isSourceLanguage(lang)) {
             return applyAndColorize(player, raw);
         }
 

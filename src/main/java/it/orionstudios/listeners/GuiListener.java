@@ -408,7 +408,7 @@ public class GuiListener implements Listener {
         normalized = unwrapMultiplanetPlaceholder(normalized);
         if (cleanColors(normalized).trim().isEmpty()) return normalized;
 
-        String lang = plugin.getDatabaseManager().getPlayerLanguage(player.getUniqueId());
+        String lang = plugin.getDatabaseManager().getPlayerLanguageCached(player.getUniqueId());
         if (lang == null || lang.isBlank()) return normalized;
 
         Matcher sm      = LEAD_SPACE.matcher(normalized);

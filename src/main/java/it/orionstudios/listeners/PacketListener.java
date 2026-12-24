@@ -45,11 +45,12 @@ public class PacketListener {
     private final DatabaseManager database;
     private final TranslationCache cache;
     private final Map<TranslationCache.Key, CompletableFuture<String>> inFlight = new ConcurrentHashMap<>();
-    private final ExecutorService packetWorkers = Executors.newFixedThreadPool(4, task -> {
-        Thread thread = new Thread(task, "MultiPlanet-PacketWorker");
-        thread.setDaemon(true);
-        return thread;
-    });
+    /**
+     * Virtual threads: the translation chain blocks on HTTP and on the cache, and a fixed pool of
+     * four workers meant one slow provider call stalled the chat of every player on the server.
+     */
+    private final ExecutorService packetWorkers = Executors.newThreadPerTaskExecutor(
+            Thread.ofVirtual().name("MultiPlanet-PacketWorker-", 0).factory());
     private final Map<UUID, CompletableFuture<Void>> playerQueues = new ConcurrentHashMap<>();
     private final Map<String, Long> outgoingBypass = new ConcurrentHashMap<>();
     private static final long BYPASS_TTL_NANOS = TimeUnit.SECONDS.toNanos(5);
@@ -174,7 +175,8 @@ public class PacketListener {
         }
 
         UUID playerId = player.getUniqueId();
-        String language = database.getPlayerLanguage(playerId);
+        // netty thread: RAM only, the database is never touched here
+        String language = database.getPlayerLanguageCached(playerId);
 
         event.setCancelled(true);
 

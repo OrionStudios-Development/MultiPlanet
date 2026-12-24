@@ -70,10 +70,10 @@ admin:
   bypass-removed-all: "§aRemoved all words from the bypass list."
   bypass-not-found: "§cThe word '%word%' was not found in the bypass list."
   bypass-removed: "§aSuccessfully removed '%word%' from the bypass list."
-  translator-invalid: "§cInvalid translator provider. Available options: google, google-free, libretranslate, libretranslate-free, mymemory, custom"
+  translator-invalid: "§cInvalid translator provider. Available options: %providers%"
   translator-changed: "§aActive translator successfully changed to: §b%translator%"
 
-  player-lang-invalid: "§cInvalid language selection. Please choose between: it, en, es"
+  player-lang-invalid: "§cInvalid language selection. Please choose between: %languages%"
   player-lang-set: "§aSuccessfully set %player%'s language to §e%language%"
 
   toggle:

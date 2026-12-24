@@ -6,6 +6,7 @@ import it.orionstudios.database.DatabaseManager;
 import it.orionstudios.extensions.internal.ExtensionManager;
 import it.orionstudios.guis.ConfirmGuiListener;
 import it.orionstudios.guis.LanguageGui;
+import it.orionstudios.languages.LanguageRegistry;
 import it.orionstudios.hooks.holograms.DecentHologramsHook;
 import it.orionstudios.hooks.holograms.FancyHologramsHook;
 import it.orionstudios.hooks.holograms.HologramHook;
@@ -18,6 +19,8 @@ import it.orionstudios.translations.TranslationEngine;
 import it.orionstudios.translations.cache.TranslationCache;
 import it.orionstudios.translations.providers.*;
 import it.orionstudios.listeners.PluginNameProtectorListener;
+import it.orionstudios.utils.HttpClients;
+import it.orionstudios.utils.MpError;
 import it.orionstudios.utils.PluginNameProtector;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -27,11 +30,13 @@ import java.net.URLClassLoader;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
+import org.bstats.bukkit.Metrics;
 
 public class MultiPlanet extends JavaPlugin {
 
     private static MultiPlanet instance;
     private TranslationEngine translationEngine;
+    private LanguageRegistry languages;
     private DatabaseManager dbManager;
     private TranslationCache translationCache;
     private FileConfiguration messagesConfig;
@@ -47,6 +52,7 @@ public class MultiPlanet extends JavaPlugin {
     private TitlesListener titlesListener;
     private ActionBarListener actionBarListener;
     private PacketListener packetListener;
+    private Metrics metrics;
     @Override
     public void onEnable() {
         instance = this;
@@ -54,11 +60,21 @@ public class MultiPlanet extends JavaPlugin {
         saveDefaultConfig();
         debug = getConfig().getBoolean("debug", false);
         createMessagesConfig();
-
+        metrics = new Metrics(this, 31942);
         try {
+            languages = new LanguageRegistry(this);
             dbManager = new DatabaseManager(this);
             translationCache = new TranslationCache(this);
-            translationCache.start().orTimeout(10, TimeUnit.SECONDS).join();
+            translationCache.start()
+                    .orTimeout(30, TimeUnit.SECONDS)
+                    .whenComplete((ignored, error) -> {
+                        if (error != null) {
+                            MpError.CCH_ERR.warn(getLogger(), "the persistent cache backend did not start, "
+                                    + "translations stay in memory for this session: " + error.getMessage());
+                        } else {
+                            getLogger().info("Translation cache ready (backend: " + translationCache.backendName() + ")");
+                        }
+                    });
             translationEngine = new TranslationEngine(this, translationCache);
             registerProviders();
             PluginNameProtector.refreshPluginNames();
@@ -71,18 +87,14 @@ public class MultiPlanet extends JavaPlugin {
                 getCommand("language").setExecutor(languageCommand);
                 getCommand("language").setTabCompleter(languageCommand);
             } else {
-                getLogger().warning("Internal Error: MP-001");
+                MpError.INTERNAL_ERROR.warn(getLogger(), "the \"language\" command is missing from plugin.yml");
             }
 
-            titlesListener = new TitlesListener(this);
-            actionBarListener = new ActionBarListener(this);
 
             LanguageGui languageGui = new LanguageGui(this, dbManager);
             getServer().getPluginManager().registerEvents(languageGui, this);
             getServer().getPluginManager().registerEvents(new LangDetector(this, dbManager, languageGui), this);
 
-            guiListener = new GuiListener(this);
-            getServer().getPluginManager().registerEvents(guiListener, this);
             getServer().getPluginManager().registerEvents(new ConfirmGuiListener(this), this);
             getServer().getPluginManager().registerEvents(new ChatTranslator(this, dbManager), this);
 
@@ -93,16 +105,22 @@ public class MultiPlanet extends JavaPlugin {
             }
 
             if (getServer().getPluginManager().isPluginEnabled("packetevents")) {
+                titlesListener = new TitlesListener(this);
+                actionBarListener = new ActionBarListener(this);
+
+                guiListener = new GuiListener(this);
+                getServer().getPluginManager().registerEvents(guiListener, this);
+
                 packetListener = new PacketListener(this, dbManager);
                 packetListener.register();
             } else {
-                getLogger().warning("Error 601: Missing Dependency (PacketEvents)");
+                MpError.DPN_MSN.warn(getLogger(), "PacketEvents is not enabled: chat, title, GUI and hologram packet translations are disabled");
             }
 
             if (getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
                 new MultiPlanetExpansion(this, dbManager).register();
             } else {
-                getLogger().warning("Error 601: Missing Dependency (PlaceHolderAPI)");
+                MpError.DPN_MSN.warn(getLogger(), "PlaceholderAPI is not enabled: MultiPlanet placeholders are unavailable");
             }
 
             if (getServer().getPluginManager().isPluginEnabled("DecentHolograms")) {
@@ -126,7 +144,8 @@ public class MultiPlanet extends JavaPlugin {
                             fh.patchAllHolograms();
                         }
                     } catch (Exception e) {
-                        getLogger().log(Level.WARNING, "Error MP-111.4: " + hook.getPluginName(), e);
+                        MpError.HLO_ERR_UPDATE.warn(getLogger(), "hologram auto patch failed for "
+                                + hook.getPluginName(), e);
                     }
                 }
             }, 200L, 200L);
@@ -178,6 +197,8 @@ public class MultiPlanet extends JavaPlugin {
 
         if (translationCache != null) translationCache.close();
 
+        HttpClients.shutdown();
+
         if (dbManager != null) {
             try {
                 dbManager.closeConnection();
@@ -200,6 +221,10 @@ public class MultiPlanet extends JavaPlugin {
 
     public static MultiPlanet getInstance() {
         return instance;
+    }
+
+    public LanguageRegistry getLanguages() {
+        return languages;
     }
 
     public TranslationEngine getTranslationEngine() {
@@ -233,6 +258,8 @@ public class MultiPlanet extends JavaPlugin {
         debug = getConfig().getBoolean("debug", false);
         createMessagesConfig();
 
+        if (languages != null) languages.reload();
+
         if (guiListener != null) guiListener.clearCache();
 
         if (translationEngine != null) {
@@ -240,7 +267,6 @@ public class MultiPlanet extends JavaPlugin {
             translationEngine.warmUp();
         }
 
-        if (extensionManager != null) extensionManager.publish(new it.orionstudios.extensions.api.events.PluginReloadEvent(System.currentTimeMillis()));
         getLogger().info("MultiPlanet reloaded");
     }
 
@@ -310,7 +336,7 @@ public class MultiPlanet extends JavaPlugin {
                 DecentHologramsHook dh = new DecentHologramsHook(this, hologramManager);
                 if (dh.isAvailable()) registeredHooks.add(dh);
             } catch (Exception e) {
-                getLogger().log(Level.WARNING, "Error MP-113, open a ticket on our server discord, discord.orionstudios.it", e);
+                MpError.HLO_ERR_START.warn(getLogger(), "hologram hook failed to start", e);
             }
         }
 
@@ -319,7 +345,7 @@ public class MultiPlanet extends JavaPlugin {
                 FancyHologramsHook fh = new FancyHologramsHook(this);
                 if (fh.isAvailable()) registeredHooks.add(fh);
             } catch (Exception e) {
-                getLogger().log(Level.WARNING, "Error MP-113, open a ticket on our server discord, discord.orionstudios.it", e);
+                MpError.HLO_ERR_START.warn(getLogger(), "hologram hook failed to start", e);
             }
         }
     }

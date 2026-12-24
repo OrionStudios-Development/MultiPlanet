@@ -1,0 +1,99 @@
+# +------------------------------------------------------+
+# |                 MULTIPLANET LANGUAGES                |
+# +------------------------------------------------------+
+#
+# Every language the plugin accepts is declared here. Adding one does NOT
+# require a new build of MultiPlanet: add the entry, then run /lang admin reload.
+#
+# Entry format:
+#
+#   <code>:                 the language code sent to the translation provider
+#     name: "Italiano"      shown in chat and in the confirmation GUI
+#     enabled: true         false hides it without deleting the entry
+#     order: 10             lower first inside the selection GUI
+#     locales: ["it"]       client locale prefixes detected on join (it, it_it, ...)
+#     item:
+#       name: "..."         item name in the GUI, supports & and &#RRGGBB colours
+#       material: PLAYER_HEAD
+#       texture: "..."      base64 skin value, only for PLAYER_HEAD
+#       lore: [ "..." ]     item description
+#
+# The GUI places the heads by itself and adds pages when the languages do not
+# fit, so you only need to keep this list tidy.
+
+languages:
+
+  it:
+    name: "Italiano"
+    enabled: true
+    order: 10
+    locales: ["it"]
+    item:
+      name: "&#2ecc71&l» &a&lITALIANO &2&l«"
+      material: PLAYER_HEAD
+      texture: "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvODVjZTg5MjIzZmE0MmZlMDZhZDY1ZDhkNDRjYTQxMmFlODk5YzgzMTMwOWQ2ODkyNGRmZTBkMTQyZmRiZWVhNCJ9fX0="
+      lore:
+        - "&7Scegliendo questa lingua otterrai"
+        - "&7la traduzione completa di ogni"
+        - "&7messaggio di sistema in &fItaliano&7."
+
+  en:
+    name: "English"
+    enabled: true
+    order: 20
+    locales: ["en"]
+    item:
+      name: "&#3498db&l» &3&lENGLISH &#3498db&l«"
+      material: PLAYER_HEAD
+      texture: "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvODgzMWM3M2Y1NDY4ZTg4OGMzMDE5ZTI4NDdlNDQyZGZhYTg4ODk4ZDUwY2NmMDFmZDJmOTE0YWY1NDRkNTM2OCJ9fX0="
+      lore:
+        - "&7By selecting this language, you"
+        - "&7will receive all system messages"
+        - "&7translated into &fEnglish&7."
+
+  es:
+    name: "Espanol"
+    enabled: true
+    order: 30
+    locales: ["es"]
+    item:
+      name: "&#f1c40f&l» &6&lESPANOL &e&l«"
+      material: PLAYER_HEAD
+      texture: "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvMzJiZDQ1MjE5ODMzMDllMGFkNzZjMWVlMjk4NzQyODc5NTdlYzNkOTZmOGQ4ODkzMjRkYThjODg3ZTQ4NWVhOCJ9fX0="
+      lore:
+        - "&7Al seleccionar este idioma, recibiras"
+        - "&7todos los mensajes del sistema"
+        - "&7traducidos al &fEspanol&7."
+
+# ---------------------------------------------------------------------------
+# Template: copy, uncomment and change the code to add a language.
+# Skin values can be taken from any head site (minecraft-heads.com, ...).
+# Without a texture the head is blank, so a flat material works better:
+# use material: PAPER (or any block) and delete the texture line.
+# ---------------------------------------------------------------------------
+#
+#  fr:
+#    name: "Francais"
+#    enabled: true
+#    order: 40
+#    locales: ["fr"]
+#    item:
+#      name: "&#9b59b6&l» &d&lFRANCAIS &5&l«"
+#      material: PLAYER_HEAD
+#      texture: "PUT-THE-BASE64-VALUE-HERE"
+#      lore:
+#        - "&7En choisissant cette langue, vous"
+#        - "&7recevrez tous les messages traduits"
+#        - "&7en &fFrancais&7."
+#
+#  de:
+#    name: "Deutsch"
+#    enabled: true
+#    order: 50
+#    locales: ["de"]
+#    item:
+#      name: "&#e67e22&l» &6&lDEUTSCH &e&l«"
+#      material: PAPER
+#      lore:
+#        - "&7Mit dieser Sprache erhaltst du"
+#        - "&7alle Servernachrichten auf &fDeutsch&7."
